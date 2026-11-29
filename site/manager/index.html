@@ -641,7 +641,8 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   /* Each shift carries the names of the others working at the same time in the same branch (no times). */
   function addMates(sc, sid) {
     var me = state.staff[sid], br = me ? branchOfStaff(me) : '', byDay = {};
-    var span = function (x) { var a = toMin(x.in), b = toMin(x.out); if (isNaN(a)) return null; if (isNaN(b)) b = a + 480; if (b <= a) b += 1440; return [a, b]; };
+    var span = function (x) { var a = toMin(x.in), b = toMin(x.out); if (isNaN(a)) return null; if (isNaN(b)) b = a + 360; if (b <= a) b += 1440; return [a, b]; };
+    var MINTOG = 30;   /* only people who are in together for at least half an hour */
     Object.keys(state.weeks).forEach(function (wid) { (state.weeks[wid].shifts || []).forEach(function (x) { if (x.sid !== sid && x.in) (byDay[x.date] = byDay[x.date] || []).push([wid, x]); }); });
     sc.shifts.forEach(function (x) {
       var mine = span({ in: x.i, out: x.o }), names = [];
@@ -649,7 +650,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       (byDay[x.d] || []).forEach(function (p) {
         var o = p[1], live = state.staff[o.sid], sn = (state.weeks[p[0]].snap || {})[o.sid];
         if (live ? branchOfStaff(live) !== br : !inBranchSid(o.sid, sn)) return;
-        var t = span(o); if (!t || t[0] >= mine[1] || t[1] <= mine[0]) return;
+        var t = span(o); if (!t || Math.min(t[1], mine[1]) - Math.max(t[0], mine[0]) < MINTOG) return;
         var n = String(live ? live.name : (sn && sn.name) || '').trim(); if (n && names.indexOf(n) < 0) names.push(n);
       });
       if (names.length) x.w = names.sort();
