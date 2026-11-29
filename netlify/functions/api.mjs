@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual, scrypt as scryptCb
 import webpush from 'web-push';
 import { storesFor, globalStore, phoneKey } from '../lib/tenant.mjs';
 import { payslipPdf, payslipFileName } from '../lib/payslip-pdf.mjs';
+import { reportPdf, reportFileName, cleanReport } from '../lib/report-pdf.mjs';
 
 const json = (o, status = 200) => new Response(JSON.stringify(o), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
@@ -577,6 +578,14 @@ export default async (req) => {
       const sc = await staffCtx(url.searchParams.get('phone'), url.searchParams.get('c')); if (sc.err) return sc.err; const k = sc.k;
       const a = await staffAuth(k); if (a !== 'ok') return denied(a);
       return json({ ok: true, list: (await slips.get(k, { type: 'json' })) || [] });
+    }
+
+    if (path === 'report-pdf' && req.method === 'POST') {
+      // The weekly report the manager's app worked out, drawn as a PDF. Supervisors never get pay figures.
+      if (!(await signedIn())) return no();
+      const rp = cleanReport(await body_(400000), rank(me.role) >= 2);
+      const pdf = await reportPdf(rp);
+      return new Response(pdf, { status: 200, headers: { 'content-type': 'application/pdf', 'content-disposition': 'inline; filename="' + reportFileName(rp) + '"', 'cache-control': 'no-store' } });
     }
 
     if (path === 'payslip-pdf' && req.method === 'GET') {

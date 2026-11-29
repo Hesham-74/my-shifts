@@ -451,6 +451,16 @@ details.roles ul { margin: 8px 0 0; padding-left: 18px; font-size: 13.5px; color
 .sc-list li.done button { color: rgba(245, 241, 230, .55); text-decoration: line-through; }
 .sc-list li.done button::before { background: var(--brass) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230E1A2E' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center / 12px no-repeat; border-color: var(--brass); }
 a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* Weekly report */
+.report { display: grid; gap: 12px; }
+.rp-scroll { overflow-x: auto; margin: 0 -4px; -webkit-overflow-scrolling: touch; }
+.rp-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; min-width: 0; }
+.rp-table th, .rp-table td { padding: 9px 5px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line, rgba(14,26,46,.1)); }
+.rp-table th[scope="row"], .rp-table thead th:first-child { text-align: left; font-weight: 600; white-space: normal; min-width: 80px; }
+.rp-table thead th { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted, #5f6673); font-weight: 700; }
+.rp-table tfoot th, .rp-table tfoot td { font-weight: 800; border-bottom: 0; border-top: 2px solid var(--ink, #0E1A2E); }
+.rp-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 </style>
 </head>
 <body>
@@ -886,7 +896,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   /* Save or share a PDF on the phone: the share sheet where the phone has one, a download otherwise. */
   function savePdf(blob, name) {
     try {
-      var f = new File([blob], name, { type: 'application/pdf' });
+      var f = new File([blob], name, { type: blob.type || 'application/pdf' });
       if (navigator.canShare && navigator.canShare({ files: [f] })) return navigator.share({ files: [f], title: name }).catch(function () {});
     } catch (e) {}
     var u = URL.createObjectURL(blob), a = document.createElement('a');
@@ -1448,15 +1458,149 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
     savePdf(blob, name);
   }
 
+
+  /* ---------- Week tab: weekly report, saved as PDF or Excel ---------- */
+  function reportData(wid) {
+    var rows = rowsFor(wid), w = state.weeks[wid] || { shifts: [] }, cfg = cfgOf(wid), T = totalsOf(rows), money = !isSup();
+    var dayLabels = [], dayIso = [];
+    for (var i = 0; i < 7; i++) { var dd = addDays(wid, i); dayIso.push(dd); dayLabels.push(fDay.format(parse(dd)) + ' ' + parse(dd).getDate()); }
+    var dayT = [0, 0, 0, 0, 0, 0, 0], otT = 0;
+    var shifts = (w.shifts || []).filter(function (x) { return inBranchSid(x.sid, (w.snap || {})[x.sid]); });
+    var out = rows.map(function (r) {
+      var days = [0, 0, 0, 0, 0, 0, 0];
+      shifts.forEach(function (s) { if (s.sid === r.sid) { var k = dayIso.indexOf(s.date); if (k > -1) days[k] += shiftMin(s, cfg); } });
+      days.forEach(function (m, k) { dayT[k] += m; });
+      otT += r.otMin;
+      var live = state.staff[r.sid];
+      return { sid: r.sid, name: r.name, position: r.position, days: days, daysN: days.filter(function (m) { return m > 0; }).length, mins: r.mins, otMin: r.otMin,
+        off: r.offDays.length, leave: !!(live && dayIso.some(function (d) { return onLeave(live, d); })),
+        rate: money ? r.rate : 0, total: money ? r.total : 0, bank: money ? r.bank : 0, cash: money ? r.cash : 0 };
+    }).filter(function (r) { return r.mins > 0 || r.total || r.leave || r.off; });
+    var list = shifts.slice().sort(function (a, b) { return a.date.localeCompare(b.date) || nameOf(wid, a.sid).localeCompare(nameOf(wid, b.sid)) || String(a.in).localeCompare(String(b.in)); })
+      .map(function (s) { var d = parse(s.date); return { date: s.date, day: fDay.format(d) + ' ' + fShort.format(d), name: nameOf(wid, s.sid), in: s.in || '', out: s.out || '', mins: shiftMin(s, cfg) }; });
+    var end = addDays(wid, 6), br = curBranch();
+    return {
+      wid: wid, company: netCfg().company || 'My Shifts', branch: br ? state.branches[br].name : '',
+      label: fShort.format(parse(wid)) + ' – ' + fShort.format(parse(end)) + ' ' + parse(end).getFullYear(),
+      dayLabels: dayLabels, money: money, rows: out, shifts: list, breakMin: Math.round(num(cfg.lunch) * 60),
+      made: fShort.format(new Date()) + ' ' + pad(new Date().getHours()) + ':' + pad(new Date().getMinutes()),
+      T: { mins: T.mins, otMin: otT, total: T.total, bank: T.bank, cash: T.cash, days: dayT, people: out.filter(function (r) { return r.mins > 0; }).length }
+    };
+  }
+  function reportHTML() {
+    var rp = reportData(ui.wid), m = rp.money;
+    var head = '<tr><th scope="col">Employee</th><th scope="col">Days</th><th scope="col">Hours</th><th scope="col">Overtime</th>' + (m ? '<th scope="col">Pay</th>' : '') + '</tr>';
+    var body = rp.rows.map(function (r) {
+      return '<tr><th scope="row">' + esc(r.name) + (r.leave ? ' <small class="hint">on leave</small>' : '') + '</th><td>' + (r.daysN || '–') + '</td><td>' + (r.mins ? fmtHM(r.mins) : '–') + '</td><td>' + (r.otMin ? fmtHM(r.otMin) : '–') + '</td>' +
+        (m ? '<td>' + eur(r.total) + '</td>' : '') + '</tr>';
+    }).join('');
+    var foot = '<tr><th scope="row">All</th><td></td><td>' + fmtHM(rp.T.mins) + '</td><td>' + (rp.T.otMin ? fmtHM(rp.T.otMin) : '–') + '</td>' + (m ? '<td>' + eur(rp.T.total) + '</td>' : '') + '</tr>';
+    return '<section class="card report" id="weekreport"><div class="rp-head"><div><h2 class="sec-title" style="margin:0">Weekly report</h2><span class="hint">' + esc(rp.label) + (rp.branch ? ' · ' + esc(rp.branch) : '') + ' · ' + rp.T.people + (rp.T.people === 1 ? ' person' : ' people') + ' worked</span></div></div>' +
+      (rp.rows.length ? '<div class="rp-scroll"><table class="rp-table"><thead>' + head + '</thead><tbody>' + body + '</tbody><tfoot>' + foot + '</tfoot></table></div>' : '<p class="hint">No hours recorded this week yet.</p>') +
+      '<div class="rp-actions"><button class="btn primary" data-act="report-pdf" id="report-pdf">Save as PDF</button><button class="btn" data-act="report-xlsx" id="report-xlsx">Save as Excel</button></div>' +
+      '<p class="hint">The PDF and Excel file have every day’s hours for each person' + (m ? ', pay, bank and cash' : '') + ' and a list of every shift.' + (m ? '' : ' Pay is left out for supervisors.') + '</p></section>';
+  }
+  function reportName(rp, ext) { return ('Weekly-report-' + [rp.company, rp.branch, rp.wid].filter(Boolean).join('-')).replace(/[^A-Za-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/-$/, '') + '.' + ext; }
+  function reportPdfSave(b) {
+    var rp = reportData(ui.wid), tok = netCfg().token;
+    if (!fbOn() || !tok) { toast('Sign in to your account to save the PDF. Excel works without signing in.'); return; }
+    b.disabled = true; var t0 = b.textContent; b.textContent = 'Making the PDF…';
+    fetch(API + 'report-pdf', { method: 'POST', headers: { 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify(rp), cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then(function (bl) { savePdf(bl, reportName(rp, 'pdf')); }, function () { toast('The PDF couldn’t be made. Check the internet and try again.'); })
+      .then(function () { b.disabled = false; b.textContent = t0; });
+  }
+
+  /* A real .xlsx built on the phone: two sheets, Summary and Shifts. */
+  var CRC_T = null;
+  function crc32(u8) {
+    if (!CRC_T) { CRC_T = []; for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC_T[n] = c >>> 0; } }
+    var x = 0xFFFFFFFF; for (var i = 0; i < u8.length; i++) x = CRC_T[(x ^ u8[i]) & 255] ^ (x >>> 8);
+    return (x ^ 0xFFFFFFFF) >>> 0;
+  }
+  function zipStore(files) {
+    var enc = new TextEncoder(), parts = [], central = [], off = 0, d = new Date();
+    var dt = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(), tm = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    function hdr(len) { var b = new DataView(new ArrayBuffer(len)); return b; }
+    files.forEach(function (f) {
+      var name = enc.encode(f[0]), data = enc.encode(f[1]), crc = crc32(data);
+      var L = hdr(30); L.setUint32(0, 0x04034b50, true); L.setUint16(4, 20, true); L.setUint16(6, 0x0800, true); L.setUint16(8, 0, true); L.setUint16(10, tm, true); L.setUint16(12, dt, true);
+      L.setUint32(14, crc, true); L.setUint32(18, data.length, true); L.setUint32(22, data.length, true); L.setUint16(26, name.length, true); L.setUint16(28, 0, true);
+      var C = hdr(46); C.setUint32(0, 0x02014b50, true); C.setUint16(4, 20, true); C.setUint16(6, 20, true); C.setUint16(8, 0x0800, true); C.setUint16(10, 0, true); C.setUint16(12, tm, true); C.setUint16(14, dt, true);
+      C.setUint32(16, crc, true); C.setUint32(20, data.length, true); C.setUint32(24, data.length, true); C.setUint16(28, name.length, true); C.setUint32(42, off, true);
+      parts.push(new Uint8Array(L.buffer), name, data); central.push(new Uint8Array(C.buffer), name);
+      off += 30 + name.length + data.length;
+    });
+    var csize = central.reduce(function (a, x) { return a + x.length; }, 0);
+    var E = hdr(22); E.setUint32(0, 0x06054b50, true); E.setUint16(8, files.length, true); E.setUint16(10, files.length, true); E.setUint32(12, csize, true); E.setUint32(16, off, true);
+    return new Blob(parts.concat(central, [new Uint8Array(E.buffer)]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  function xesc(v) { return String(v === undefined || v === null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function colName(i) { var s = ''; i++; while (i) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+  /* cells: string, or {v:number, s:style}, or {t:string, s:style}. Styles: 1 bold, 2 hours, 3 bold hours, 4 euro, 5 bold euro, 6 title, 7 header */
+  function sheetXml(rows, widths, freeze) {
+    var x = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
+    if (freeze) x += '<sheetViews><sheetView workbookViewId="0"><pane ySplit="' + freeze + '" topLeftCell="A' + (freeze + 1) + '" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>';
+    x += '<cols>' + widths.map(function (w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join('') + '</cols><sheetData>';
+    rows.forEach(function (r, ri) {
+      x += '<row r="' + (ri + 1) + '">';
+      r.forEach(function (c, ci) {
+        if (c === '' || c === null || c === undefined) return;
+        var ref = colName(ci) + (ri + 1);
+        if (typeof c === 'object' && typeof c.v === 'number') x += '<c r="' + ref + '"' + (c.s ? ' s="' + c.s + '"' : '') + '><v>' + c.v + '</v></c>';
+        else { var t = typeof c === 'object' ? c.t : c, st = typeof c === 'object' ? c.s : 0; x += '<c r="' + ref + '" t="inlineStr"' + (st ? ' s="' + st + '"' : '') + '><is><t xml:space="preserve">' + xesc(t) + '</t></is></c>'; }
+      });
+      x += '</row>';
+    });
+    return x + '</sheetData></worksheet>';
+  }
+  function reportXlsx() {
+    var rp = reportData(ui.wid), m = rp.money;
+    var H = function (mins, s) { return { v: Math.round(mins) / 1440, s: s || 2 }; }, E = function (v, s) { return { v: Math.round(v * 100) / 100, s: s || 4 }; };
+    var head = ['Employee', 'Position'].concat(rp.dayLabels, ['Days worked', 'Total hours', 'Overtime']); if (m) head.push('Hourly rate', 'Total pay', 'Bank', 'Cash');
+    var A = [[{ t: rp.company + (rp.branch ? ' · ' + rp.branch : ''), s: 6 }], [{ t: 'Weekly report · ' + rp.label, s: 1 }], ['Made ' + rp.made + (rp.breakMin ? ' · hours are after a ' + rp.breakMin + '-minute break per shift' : '')], [], head.map(function (h) { return { t: h, s: 7 }; })];
+    rp.rows.forEach(function (r) {
+      var row = [r.name + (r.leave ? ' (on leave)' : ''), r.position].concat(r.days.map(function (x) { return x ? H(x) : ''; }), [{ v: r.daysN }, H(r.mins), r.otMin ? H(r.otMin) : '']);
+      if (m) row.push(r.rate ? E(r.rate) : '', E(r.total), E(r.bank), E(r.cash));
+      A.push(row);
+    });
+    var tot = [{ t: 'All', s: 1 }, ''].concat(rp.T.days.map(function (x) { return H(x, 3); }), ['', H(rp.T.mins, 3), H(rp.T.otMin, 3)]);
+    if (m) tot.push('', E(rp.T.total, 5), E(rp.T.bank, 5), E(rp.T.cash, 5));
+    A.push(tot);
+    var Bs = [[{ t: 'Every shift · ' + rp.label, s: 6 }], [], ['Date', 'Day', 'Employee', 'In', 'Out', 'Hours'].map(function (h) { return { t: h, s: 7 }; })];
+    rp.shifts.forEach(function (s) { Bs.push([s.date, s.day, s.name, s.in, s.out, H(s.mins)]); });
+    var wA = [24, 16].concat(rp.dayLabels.map(function () { return 9; }), [12, 12, 11]); if (m) wA.push(12, 12, 12, 12);
+    var styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<numFmts count="2"><numFmt numFmtId="164" formatCode="[h]:mm"/><numFmt numFmtId="165" formatCode="&quot;€&quot;#,##0.00"/></numFmts>' +
+      '<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF0E1A2E"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>' +
+      '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0E1A2E"/></patternFill></fill></fills>' +
+      '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="8">' +
+      '<xf/><xf fontId="1" applyFont="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="164" fontId="1" applyNumberFormat="1" applyFont="1"/>' +
+      '<xf numFmtId="165" applyNumberFormat="1"/><xf numFmtId="165" fontId="1" applyNumberFormat="1" applyFont="1"/><xf fontId="2" applyFont="1"/><xf fontId="3" fillId="2" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    var files = [
+      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+      ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ['xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/><sheet name="Shifts" sheetId="2" r:id="rId2"/></sheets></workbook>'],
+      ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+      ['xl/styles.xml', styles],
+      ['xl/worksheets/sheet1.xml', sheetXml(A, wA, 5)],
+      ['xl/worksheets/sheet2.xml', sheetXml(Bs, [12, 14, 24, 8, 8, 9], 3)]
+    ];
+    savePdf(zipStore(files), reportName(rp, 'xlsx'));
+  }
+
   function enhance() {
     enhanceStaff();
     if (ui.tab === 'today') { var sc = startHTML(); if (sc) app.insertAdjacentHTML('afterbegin', sc); }
     if (ui.tab === 'month' && !isSup()) app.insertAdjacentHTML('beforeend', monthExportHTML());
+    if (ui.tab === 'week' && !ui.slip) { var tl = app.querySelector('.tiles'); if (tl) tl.insertAdjacentHTML('afterend', reportHTML()); }
   }
   function enhanceAct(act, b) {
     if (act === 'staff-toggle') { var sid = cardSid(b); ui.staffOpen = ui.staffOpen || {}; ui.staffOpen[sid] = !ui.staffOpen[sid]; var row = b.closest('.staffrow'); row.classList.toggle('collapsed', !ui.staffOpen[sid]); b.setAttribute('aria-expanded', String(!!ui.staffOpen[sid])); return true; }
     if (act === 'start-hide') { setSetting('startDone', true); var c = document.getElementById('startcard'); if (c) c.remove(); return true; }
     if (act === 'month-csv') { monthCsv(); return true; }
+    if (act === 'report-pdf') { reportPdfSave(b); return true; }
+    if (act === 'report-xlsx') { reportXlsx(); return true; }
     return false;
   }
   function svClose() { if (sv.unsub) { sv.unsub(); sv.unsub = null; } }
@@ -2048,7 +2192,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       sortedStaff().filter(function (e) { return !onLeave(e[1], ui.day); }).forEach(function (e) { if (!findShift(dayWid(), e[0], ui.day) && !isOff(dayWid(), e[0], ui.day)) { var u2 = usualFor(e[0]); setDayTimes(e[0], u2.inT, u2.outT); } });
       refreshDay();
     }
-    else if (/^(code|fb|sup|br|leave|slip|auth|team|acct|staff|start|month)-/.test(act)) fbAct(act, b);
+    else if (/^(code|fb|sup|br|leave|slip|auth|team|acct|staff|start|month|report)-/.test(act)) fbAct(act, b);
     else if (act === 'bk-email') backupEmail();
     else if (act === 'bk-save') { if (downloadBackup()) { markBackup(); ui.bkMsg = 'Backup file saved to your phone.'; ui.bkErr = false; } else { ui.bkMsg = 'Could not create the backup file.'; ui.bkErr = true; } render(); }
     else if (act === 'bk-restore-yes') restoreApply();
