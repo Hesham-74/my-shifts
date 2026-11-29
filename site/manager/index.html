@@ -1880,7 +1880,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       var otMin = otAfterMin > 0 ? Math.max(0, mins - otAfterMin) : 0;
       var regPay = round2(regMin / 60 * rate);
       var otPay = round2(otMin / 60 * rate * (1 + num(cfg.otPremium) / 100));
-      var sal = sn ? (typeof sn.salary === 'number' ? sn.salary : null) : (live && live.payType === 'salary' ? num(live.salary) : null);
+      var sal = sn ? (typeof sn.salary === 'number' ? sn.salary : null) : (live && live.payType === 'salary' && wid >= mondayOf(todayISO()) ? num(live.salary) : null);
       var total = round2(regPay + otPay);
       if (sal !== null) { otMin = 0; otPay = 0; regPay = round2(sal); total = regPay; }
       /* Bank is the fixed amount; cash is what is left. Weeks saved earlier with a cash amount keep that cash. */
@@ -2064,6 +2064,12 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
     Object.keys(state.weeks).sort().forEach(function (wid) {
       var w = state.weeks[wid], cfg = cfgOf(wid), shifts = w.shifts || [];
       rowsFor(wid).forEach(function (r) {
+        if (r.salaried) {
+          var o0 = null;
+          for (var di = 0; di < 7; di++) { if (addDays(wid, di).slice(0, 7) !== ym) continue; o0 = o0 || get(r.sid, wid); o0.total += r.total / 7; o0.bank += r.bank / 7; }
+          shifts.forEach(function (s) { if (s.sid !== r.sid || String(s.date).slice(0, 7) !== ym) return; var m = shiftMin(s, cfg); if (!m) return; var o = get(r.sid, wid); o.mins += m; o.days[s.date] = 1; });
+          return;
+        }
         if (!r.mins) return;
         shifts.forEach(function (s) {
           if (s.sid !== r.sid || String(s.date).slice(0, 7) !== ym) return;

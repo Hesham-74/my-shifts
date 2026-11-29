@@ -158,7 +158,7 @@ async function hours(S, v, subject) {
       const missing = Object.keys(doc.staff || {}).filter((sid) => {
         const st = doc.staff[sid];
         const away = (st.leaves || []).some((l) => l.from <= day && (!l.to || l.to >= day));
-        return !away && !worked[sid] && off.indexOf(sid) < 0;
+        return !away && st.payType !== 'salary' && !worked[sid] && off.indexOf(sid) < 0;   // salaried staff need no hours
       }).map((sid) => doc.staff[sid].name);
       const label = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(base);
       extra = missing.length ? ' Nothing recorded for ' + label + ': ' + missing.slice(0, 12).join(', ') + (missing.length > 12 ? ' and more' : '') + '.' : ' Everyone has hours or a day off for ' + label + '.';
