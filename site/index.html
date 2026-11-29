@@ -75,6 +75,14 @@ ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .time { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 19px; font-weight: 600; }
 .off { font-weight: 600; color: var(--ink-2); }
 .none { color: var(--ink-2); opacity: .65; }
+.mates { font-size: 13px; color: var(--ink-2); margin: -1px 0 3px; overflow-wrap: anywhere; }
+.linkbtn { justify-self: start; background: none; border: 0; padding: 4px 0 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--brass, #B98A33); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.fixsent { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-top: 3px; }
+.fixform { grid-column: 1 / -1; display: grid; gap: 10px; margin-top: 8px; padding: 12px; border-radius: 12px; background: var(--accent-soft); }
+.fixform p { margin: 0; }
+.fixform label { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.fixform input { font: inherit; font-size: 16px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card, #fff); color: var(--ink); min-width: 0; width: 100%; box-sizing: border-box; }
+.fixtimes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; }
 .row .btn { flex: 1 1 140px; }
 .sllist { display: grid; gap: 8px; }
@@ -178,7 +186,7 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
       if (r.status === 401) return r.json().then(function (j) { return { kind: j.error === 'setpin' ? 'setpin' : 'wrongpin' }; }, function () { return { kind: 'wrongpin' }; });
       if (!r.ok) return { kind: 'error' };
       return r.json().then(function (d) {
-        return { kind: 'ok', data: { name: d.name || '', shifts: (d.shifts || []).filter(Boolean), off: (d.off || []).filter(Boolean), upd: d.upd || '', chg: d.chg || '', leave: !!d.leave } };
+        return { kind: 'ok', data: { name: d.name || '', shifts: (d.shifts || []).filter(Boolean), off: (d.off || []).filter(Boolean), upd: d.upd || '', chg: d.chg || '', leave: !!d.leave, fixes: (d.fixes || []).filter(Boolean) } };
       });
     });
   }
@@ -343,6 +351,22 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
       '<p class="hint">Enter the phone number your manager has for you.</p></form>' +
       '<a class="btn" style="text-align:center;text-decoration:none" href="/manager/" data-act="role-manager">I run a business: manager sign in</a>' + legal();
   }
+  /* "My hours were different": the employee sends the times they really worked for the manager to check. */
+  function fixHTML(d, ds, list) {
+    var today = todayISO(); if (ds > today || ds < addDays(today, -21)) return '';
+    var sent = (d.fixes || []).filter(function (f) { return f.d === ds; })[0];
+    if (ui.fixDay === ds) return '';
+    if (sent) return '<span class="fixsent">Sent to your manager: ' + esc(sent.i + '–' + sent.o) + '</span><button class="linkbtn" data-act="fix-open" data-d="' + ds + '">Change</button>';
+    return '<button class="linkbtn" data-act="fix-open" data-d="' + ds + '">' + (list.length ? 'My hours were different' : 'I worked this day') + '</button>';
+  }
+  function fixFormHTML(ds) {
+      var fd = ui.fixDraft || {};
+      return '<form class="fixform" data-fixform="' + ds + '"><p><strong>What did you really work?</strong></p>' +
+        '<div class="fixtimes"><label><span>Start</span><input type="time" id="fx-i" value="' + esc(fd.i || '') + '" required></label><label><span>Finish</span><input type="time" id="fx-o" value="' + esc(fd.o || '') + '" required></label></div>' +
+        '<label><span>Note for your manager (optional)</span><input type="text" id="fx-n" maxlength="300" value="' + esc(fd.n || '') + '" placeholder="e.g. stayed late to close"></label>' +
+        '<div class="row"><button class="btn primary" type="submit">' + (ui.fixBusy ? 'Sending…' : 'Send to my manager') + '</button><button class="btn" type="button" data-act="fix-cancel">Cancel</button></div>' +
+        (ui.fixMsg ? '<p class="msg err" role="status">' + esc(ui.fixMsg) + '</p>' : '') + '</form>';
+  }
   function showHTML() {
     if (ui.slipOpen !== undefined && ui.slipOpen !== null && (saved.slips || [])[ui.slipOpen]) {
       return '<button class="btn" data-act="slip-back" style="justify-self:start">Back to my times</button><section class="card">' + slipView(saved.slips[ui.slipOpen].slip || {}) + '</section>' +
@@ -358,9 +382,11 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
     for (var i = 0; i < 7; i++) {
       var ds = addDays(wk, i), dt = parse(ds);
       var list = d.shifts.filter(function (x) { return x.d === ds; });
-      var body = list.length ? list.map(function (x) { return '<span class="time">' + esc(times(x)) + '</span>'; }).join('') :
+      var body = list.length ? list.map(function (x) { return '<span class="time">' + esc(times(x)) + '</span>' + (x.w && x.w.length ? '<span class="mates">With ' + esc(x.w.join(', ')) + '</span>' : ''); }).join('') :
         (d.off.indexOf(ds) > -1 ? '<span class="off">Day off</span>' : '<span class="none">Not scheduled</span>');
-      h += '<li class="day' + (ds === today ? ' today' : '') + '"><div class="d"><b>' + fDay.format(dt) + '</b><span>' + fShort.format(dt) + '</span></div><div class="t">' + body + '</div></li>';
+      body += fixHTML(d, ds, list);
+      var form = ui.fixDay === ds ? fixFormHTML(ds) : '';
+      h += '<li class="day' + (ds === today ? ' today' : '') + '"><div class="d"><b>' + fDay.format(dt) + '</b><span>' + fShort.format(dt) + '</span></div><div class="t">' + body + '</div>' + form + '</li>';
     }
     h += '</ul></section><div class="row"><button class="btn" data-act="this">This week</button><button class="btn" data-act="refresh">Refresh</button></div>' + slipsHTML() + pushHTML() +
       '<section class="card"><p style="margin-bottom:10px">Worked a day that is not shown here?</p><button class="btn" data-act="ask">Tell my manager my hours are missing</button><p class="msg' + (ui.askErr ? ' err' : '') + '" role="status">' + esc(ui.askMsg || '') + '</p></section>';
@@ -379,7 +405,25 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
   }
 
   function fail(m) { ui.busy = false; ui.err = true; ui.msg = m; render(); }
+  document.addEventListener('input', function (e) {
+    var t = e.target; if (!ui.fixDraft) return;
+    if (t.id === 'fx-i') ui.fixDraft.i = t.value; else if (t.id === 'fx-o') ui.fixDraft.o = t.value; else if (t.id === 'fx-n') ui.fixDraft.n = t.value;
+  });
   document.addEventListener('submit', function (e) {
+    var ff = e.target.closest && e.target.closest('[data-fixform]');
+    if (ff) {
+      e.preventDefault(); if (ui.fixBusy) return;
+      var fd = ui.fixDraft || {}, ds = ff.getAttribute('data-fixform');
+      if (!/^\d{2}:\d{2}$/.test(fd.i || '') || !/^\d{2}:\d{2}$/.test(fd.o || '')) { ui.fixMsg = 'Put in your start and finish times.'; render(); return; }
+      ui.fixBusy = true; ui.fixMsg = ''; render();
+      post('fix', { phone: saved.phone, d: ds, i: fd.i, o: fd.o, note: fd.n || '' }, auth()).then(function (r) {
+        ui.fixBusy = false;
+        if (!r.ok) { ui.fixMsg = r.status === 429 ? 'You have sent a lot of changes. Wait for your manager to check them.' : 'Could not send. Try again in a moment.'; render(); return; }
+        var dd = saved.data; dd.fixes = (dd.fixes || []).filter(function (x) { return x.d !== ds; }).concat([{ d: ds, i: fd.i, o: fd.o }]); store();
+        ui.fixDay = null; ui.fixDraft = null; render(); setStatus('Sent. Your manager will check it.'); refresh(false);
+      }, function () { ui.fixBusy = false; ui.fixMsg = 'No internet connection. Try again.'; render(); });
+      return;
+    }
     if (e.target.id !== 'f') return;
     e.preventDefault();
     if (ui.busy) return;
@@ -429,6 +473,12 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
         .then(function (r) { if (!r.ok) throw new Error('pdf'); return r.blob(); })
         .then(function (bl) { ui.pdfBusy = false; render(); savePdf(bl, 'Payslip-' + it.wid + '.pdf'); }, function () { ui.pdfBusy = false; render(); setStatus('Could not make the PDF', true); });
     }
+    else if (a === 'fix-open') {
+      var ds = b.getAttribute('data-d'), d0 = saved.data || {}, sh = (d0.shifts || []).filter(function (x) { return x.d === ds; })[0], f0 = (d0.fixes || []).filter(function (x) { return x.d === ds; })[0];
+      ui.fixDay = ds; ui.fixMsg = ''; ui.fixDraft = f0 ? { i: f0.i, o: f0.o, n: '' } : sh ? { i: sh.i, o: sh.o, n: '' } : { i: '', o: '', n: '' }; render();
+      var fi = document.getElementById('fx-i'); if (fi) fi.focus();
+    }
+    else if (a === 'fix-cancel') { ui.fixDay = null; ui.fixMsg = ''; render(); }
     else if (a === 'ask') {
       ui.askMsg = 'Sending…'; ui.askErr = false; render();
       post('ask', { phone: saved.phone }, auth()).then(function (r) {

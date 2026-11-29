@@ -461,6 +461,20 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .rp-table thead th { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted, #5f6673); font-weight: 700; }
 .rp-table tfoot th, .rp-table tfoot td { font-weight: 800; border-bottom: 0; border-top: 2px solid var(--ink, #0E1A2E); }
 .rp-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Hours an employee says were different */
+.fixcard { display: grid; gap: 12px; border: 1.5px solid var(--brass, #B98A33); }
+.fixrow { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line, rgba(14,26,46,.1)); }
+.fixrow:first-of-type { border-top: 0; padding-top: 0; }
+.fixcmp { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fixcmp span { display: grid; gap: 2px; background: var(--surface-2, rgba(14,26,46,.04)); border-radius: 10px; padding: 8px 10px; }
+.fixcmp small { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted, #5f6673); font-weight: 700; }
+.fixcmp b { font-variant-numeric: tabular-nums; font-size: 16px; }
+.fixnote { margin: 0; font-style: italic; color: var(--muted, #5f6673); }
+.fixbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.field.rate.salary b { font-size: 17px; padding: 6px 0; display: block; }
+
+.staffrow .hint.full { grid-column: 1 / -1; }
 </style>
 </head>
 <body>
@@ -624,9 +638,27 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
     var el = document.getElementById('fb-status');
     if (el) { el.textContent = netStatusLine(); el.className = 'msg' + (netCfg().err ? ' err' : ''); }
   }
+  /* Each shift carries the names of the others working at the same time in the same branch (no times). */
+  function addMates(sc, sid) {
+    var me = state.staff[sid], br = me ? branchOfStaff(me) : '', byDay = {};
+    var span = function (x) { var a = toMin(x.in), b = toMin(x.out); if (isNaN(a)) return null; if (isNaN(b)) b = a + 480; if (b <= a) b += 1440; return [a, b]; };
+    Object.keys(state.weeks).forEach(function (wid) { (state.weeks[wid].shifts || []).forEach(function (x) { if (x.sid !== sid && x.in) (byDay[x.date] = byDay[x.date] || []).push([wid, x]); }); });
+    sc.shifts.forEach(function (x) {
+      var mine = span({ in: x.i, out: x.o }), names = [];
+      if (!mine) return;
+      (byDay[x.d] || []).forEach(function (p) {
+        var o = p[1], live = state.staff[o.sid], sn = (state.weeks[p[0]].snap || {})[o.sid];
+        if (live ? branchOfStaff(live) !== br : !inBranchSid(o.sid, sn)) return;
+        var t = span(o); if (!t || t[0] >= mine[1] || t[1] <= mine[0]) return;
+        var n = String(live ? live.name : (sn && sn.name) || '').trim(); if (n && names.indexOf(n) < 0) names.push(n);
+      });
+      if (names.length) x.w = names.sort();
+    });
+    return sc;
+  }
   function netPayload() {
     var schedules = {};
-    Object.keys(state.staff).forEach(function (sid) { var k = phoneKey(state.staff[sid].phone); if (k.length >= 7 && !schedules[k]) schedules[k] = buildSchedule(sid); });
+    Object.keys(state.staff).forEach(function (sid) { var k = phoneKey(state.staff[sid].phone); if (k.length >= 7 && !schedules[k]) schedules[k] = addMates(buildSchedule(sid), sid); });
     return { schedules: schedules, today: todayISO(), baseRev: netCfg().rev || 0, backup: hasData() ? { staff: state.staff, weeks: state.weeks, branches: state.branches || {}, settings: state.settings || {} } : null };
   }
   function scheduleSync() {
@@ -674,6 +706,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
         if (wasSup || res.role === 'supervisor') { netRun.running = false; return netPoll().then(function () { safeRender(); toast('Your role is now ' + ROLE_LABEL[res.role] + '.'); }); }
         safeRender(); toast('Your role is now ' + ROLE_LABEL[res.role] + '.');
       }
+      if (res.fixes) fixesSet(res.fixes);
       if (!res.same && res.has) { adopt(res); if (Object.keys(netCfg().dirty || {}).length) scheduleSync(); }
     }, function (e) { if (e.status === 401) { wipeLocal(); setSetting('net', {}); ui.authMsg = 'You were signed out. Sign in again.'; ui.authErr = true; safeRender(); } });
   }
@@ -686,7 +719,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
     var sent = JSON.parse(JSON.stringify(netCfg().dirty || {})), stale = null;
     return netApi('PUT', 'sync', payload).then(function (res) {
       var d = netCfg().dirty || {}; Object.keys(sent).forEach(function (k) { if (d[k] === sent[k]) delete d[k]; });
-      netRun.lastSig = sig; netSet({ last: Date.now(), err: '', rev: res.rev || 0, dirty: d }); if (res && res.status) { netRun.status = res.status; seenShow(); } if (res && typeof res.pending === 'number') { netRun.pending = res.pending; netRun.pendingSince = res.pendingSince; pendingShow(); }
+      netRun.lastSig = sig; netSet({ last: Date.now(), err: '', rev: res.rev || 0, dirty: d }); if (res && res.status) { netRun.status = res.status; seenShow(); } if (res && res.fixes) fixesSet(res.fixes); if (res && typeof res.pending === 'number') { netRun.pending = res.pending; netRun.pendingSince = res.pendingSince; pendingShow(); }
     }, function (e) {
       if (e.status === 409 && e.data && e.data.error === 'stale') { stale = e.data; return; }
       if (e.status === 409 && e.data && e.data.error === 'nodata') { netSet({ err: 'The manager has not saved any records yet.' }); return; }
@@ -995,7 +1028,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   function leaveAllWeek(st, wid) { var end = addDays(wid, 6); return (st && st.leaves || []).some(function (l) { return l.from <= wid && (!l.to || l.to >= end); }); }
   function activeLeave(st) { var a = null; (st && st.leaves || []).forEach(function (l) { if (!l.to) a = l; }); return a; }
 
-  var SUP_NO_F = ['rate', 'bank', 'cfg-lunch', 'cfg-otAfter', 'cfg-otPremium', 'st-name', 'st-position', 'st-rate', 'st-bank', 'st-phone', 'ns-name', 'ns-position', 'ns-rate', 'ns-bank', 'bk-file', 'st-branch', 'br-name', 'br-new'];
+  var SUP_NO_F = ['rate', 'bank', 'cfg-lunch', 'cfg-otAfter', 'cfg-otPremium', 'st-name', 'st-position', 'st-rate', 'st-bank', 'st-phone', 'ns-name', 'ns-position', 'ns-rate', 'ns-bank', 'bk-file', 'st-branch', 'br-name', 'br-new', 'st-paytype', 'st-salary'];
   var SUP_NO_ACT = ['rm-staff', 'rm-confirm', 'add-staff', 'code-reset', 'fb-restore', 'bk-restore-yes', 'sup-save', 'sup-remove', 'team-add', 'team-rm', 'br-add', 'br-rm', 'leave-on', 'leave-off'];
   /* A supervisor sees everything but only records hours and days off. */
   function applyRole() {
@@ -1367,6 +1400,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       return true;
     }
     if (f === 'br-sel') { setSetting('branch', t.value); ui.confirmRm = null; render(); return true; }
+    if (f === 'st-paytype' || f === 'st-salary') { var sp = cardSid(t), so = state.staff[sp]; if (!so) return true; if (f === 'st-paytype') so.payType = t.value === 'salary' ? 'salary' : 'hour'; else so.salary = Math.max(0, num(t.value)); queueSave('staff', sp, 0); salarySnap(sp); if (f === 'st-paytype') { ui.staffOpen = ui.staffOpen || {}; ui.staffOpen[sp] = true; render(); } return true; }
     if (f === 'st-branch') { var sb = cardSid(t); if (state.staff[sb] && state.branches[t.value]) { state.staff[sb].branch = t.value; queueSave('staff', sb, 0); render(); } return true; }
     if (f === 'br-name') { var row = t.closest('[data-bid]'), id2 = row && row.getAttribute('data-bid'), v2 = t.value.trim(); if (id2 && state.branches[id2] && v2) { state.branches[id2].name = v2; queueSave('branches', id2, 300); branchBar(); } return true; }
     if (f === 'st-phone') {
@@ -1390,6 +1424,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   function staffChips(s) {
     var c = [];
     if (activeLeave(s)) c.push('<span class="chip2 warn2">On leave</span>');
+    if (s.payType === 'salary' && !isSup()) c.push('<span class="chip2">Salary</span>');
     if (branchList().length > 1 && !curBranch()) { var b = state.branches[branchOfStaff(s)]; if (b) c.push('<span class="chip2">' + esc(b.name) + '</span>'); }
     if (fbOn() && phoneKey(s.phone).length < 7) c.push('<span class="chip2 warn2">No phone</span>');
     var st = netRun.status && netRun.status[phoneKey(s.phone)];
@@ -1589,10 +1624,74 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
     savePdf(zipStore(files), reportName(rp, 'xlsx'));
   }
 
+
+  /* ---------- hours an employee says were different ---------- */
+  function sidOfKey(k) { var f = ''; Object.keys(state.staff).forEach(function (sid) { if (!f && phoneKey(state.staff[sid].phone) === k) f = sid; }); return f; }
+  function fixesSet(list) {
+    var sig = JSON.stringify(list || []);
+    if (sig === netRun.fixSig) return;
+    netRun.fixSig = sig; netRun.fixes = list || []; fixesShow();
+  }
+  function fixesHTML() {
+    var l = (netRun.fixes || []).filter(function (f) { var sid = sidOfKey(f.k); return !sid || inBranch(state.staff[sid]); });
+    if (!fbOn() || !l.length) return '';
+    return '<section class="card fixcard" id="fixbar"><h2 class="sec-title" style="margin:0">' + (l.length === 1 ? '1 person says their hours were different' : l.length + ' people say their hours were different') + '</h2>' + l.map(function (f) {
+      var sid = sidOfKey(f.k), w = state.weeks[mondayOf(f.d)] || { shifts: [] }, d = parse(f.d);
+      var now = (w.shifts || []).filter(function (x) { return x.sid === sid && x.date === f.d; }).map(function (x) { return x.in + '–' + (x.out || '…'); }).join(', ');
+      return '<div class="fixrow" data-fix="' + esc(f.id) + '"><div><strong>' + esc(sid ? state.staff[sid].name : f.name) + '</strong> <span class="hint">' + esc(fDay.format(d) + ' ' + fShort.format(d)) + '</span></div>' +
+        '<div class="fixcmp"><span><small>They say</small><b>' + esc(f.i + '–' + f.o) + '</b></span><span><small>Recorded</small><b>' + esc(now || 'Nothing') + '</b></span></div>' +
+        (f.note ? '<p class="fixnote">“' + esc(f.note) + '”</p>' : '') +
+        '<div class="fixbtns">' + (sid ? '<button class="btn primary" data-act="fix-use">Use their hours</button>' : '') + '<button class="btn" data-act="fix-keep">' + (sid ? 'Keep as recorded' : 'Dismiss') + '</button></div></div>';
+    }).join('') + '</section>';
+  }
+  function fixesShow() {
+    var el = document.getElementById('fixbar'), html = (ui.tab === 'today' || ui.tab === 'week') && !needAuth() && !ui.slip ? fixesHTML() : '';
+    if (el && !html) { el.remove(); return; }
+    if (!html) return;
+    if (el) el.outerHTML = html; else app.insertAdjacentHTML('afterbegin', html);
+  }
+  function fixAct(act, b) {
+    var row = b.closest('[data-fix]'), id = row && row.getAttribute('data-fix'), f = (netRun.fixes || []).filter(function (x) { return x.id === id; })[0];
+    if (!f) return;
+    var used = act === 'fix-use';
+    if (used) {
+      var sid = sidOfKey(f.k); if (!sid) return;
+      var wid = mondayOf(f.d), w = ensureWeek(wid);
+      w.shifts = w.shifts.filter(function (x) { return !(x.sid === sid && x.date === f.d); });
+      w.shifts.push({ id: uid('x'), sid: sid, date: f.d, in: f.i, out: f.o });
+      queueSave('weeks', wid, 0);
+    }
+    netRun.fixes = netRun.fixes.filter(function (x) { return x.id !== id; }); netRun.fixSig = '';
+    render();
+    toast(used ? 'Changed to ' + f.i + '–' + f.o + '. They get a notification.' : 'Kept as recorded. They get a notification.');
+    netApi('POST', 'fix-done', { id: id, used: used }).then(function (r) { if (r && r.fixes) fixesSet(r.fixes); }, function () {});
+  }
+
+  /* ---------- staff editor: paid by the hour or a weekly salary ---------- */
+  function payTypeHTML(s) {
+    var sal = s.payType === 'salary';
+    return '<label class="field"><span>Paid by</span><select data-f="st-paytype"><option value="hour"' + (sal ? '' : ' selected') + '>The hour</option><option value="salary"' + (sal ? ' selected' : '') + '>Weekly salary (same every week)</option></select></label>' +
+      (sal ? '<label class="field"><span>Salary per week (€)</span><input class="num" type="number" inputmode="decimal" step="0.01" min="0" data-f="st-salary" placeholder="0.00" value="' + (num(s.salary) ? num(s.salary) : '') + '"></label><p class="hint full">Hours you record for them still show on the rota, but their pay is the salary, with no overtime.</p>' : '');
+  }
+  function salarySnap(sid) {
+    /* This week and later weeks already started take the new pay type; past weeks keep what they were paid. */
+    var s = state.staff[sid], from = mondayOf(todayISO());
+    Object.keys(state.weeks).forEach(function (wid) {
+      var sn = wid >= from && state.weeks[wid].snap && state.weeks[wid].snap[sid]; if (!sn) return;
+      if (s.payType === 'salary') sn.salary = num(s.salary); else delete sn.salary;
+      queueSave('weeks', wid, 300);
+    });
+  }
+
   function enhance() {
     enhanceStaff();
     if (ui.tab === 'today') { var sc = startHTML(); if (sc) app.insertAdjacentHTML('afterbegin', sc); }
     if (ui.tab === 'month' && !isSup()) app.insertAdjacentHTML('beforeend', monthExportHTML());
+    fixesShow();
+    if (!isSup()) Array.prototype.forEach.call(app.querySelectorAll('.staffrow[data-sid] [data-f="st-rate"]'), function (el) {
+      var row = el.closest('.staffrow'), s = state.staff[row.getAttribute('data-sid')], lab = el.closest('label'); if (!s || !lab) return;
+      lab.insertAdjacentHTML('beforebegin', payTypeHTML(s)); if (s.payType === 'salary') lab.hidden = true;
+    });
     if (ui.tab === 'week' && !ui.slip) { var tl = app.querySelector('.tiles'); if (tl) tl.insertAdjacentHTML('afterend', reportHTML()); }
   }
   function enhanceAct(act, b) {
@@ -1600,6 +1699,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
     if (act === 'start-hide') { setSetting('startDone', true); var c = document.getElementById('startcard'); if (c) c.remove(); return true; }
     if (act === 'month-csv') { monthCsv(); return true; }
     if (act === 'report-pdf') { reportPdfSave(b); return true; }
+    if (act === 'fix-use' || act === 'fix-keep') { fixAct(act, b); return true; }
     if (act === 'report-xlsx') { reportXlsx(); return true; }
     return false;
   }
@@ -1745,7 +1845,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
     if (!w) { w = { cfg: defaultCfg(wid), snap: {}, shifts: [], cash: {} }; state.weeks[wid] = w; }
     w.cfg = w.cfg || defaultCfg(wid); w.snap = w.snap || {}; w.shifts = w.shifts || []; w.cash = w.cash || {}; w.off = w.off || {};
     Object.keys(state.staff).forEach(function (sid) {
-      if (!w.snap[sid]) { var s = state.staff[sid]; w.snap[sid] = { name: s.name, position: s.position || '', rate: num(s.rate), bank: num(s.bank), branch: branchOfStaff(s) }; }
+      if (!w.snap[sid]) { var s = state.staff[sid]; w.snap[sid] = { name: s.name, position: s.position || '', rate: num(s.rate), bank: num(s.bank), branch: branchOfStaff(s) }; if (s.payType === 'salary') w.snap[sid].salary = num(s.salary); }
     });
     return w;
   }
@@ -1779,14 +1879,16 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       var otMin = otAfterMin > 0 ? Math.max(0, mins - otAfterMin) : 0;
       var regPay = round2(regMin / 60 * rate);
       var otPay = round2(otMin / 60 * rate * (1 + num(cfg.otPremium) / 100));
+      var sal = sn ? (typeof sn.salary === 'number' ? sn.salary : null) : (live && live.payType === 'salary' ? num(live.salary) : null);
       var total = round2(regPay + otPay);
+      if (sal !== null) { otMin = 0; otPay = 0; regPay = round2(sal); total = regPay; }
       /* Bank is the fixed amount; cash is what is left. Weeks saved earlier with a cash amount keep that cash. */
       var bank = sn && typeof sn.bank === 'number' ? sn.bank : (cash[sid] !== undefined ? round2(total - num(cash[sid])) : (live ? num(live.bank) : 0));
       return {
         sid: sid, name: live ? live.name : (sn && sn.name) || 'Former employee',
         position: live ? (live.position || '') : (sn && sn.position) || '',
         offDays: Object.keys(off).filter(function (d) { return off[d].indexOf(sid) > -1; }).sort(),
-        rate: rate, mins: mins, otMin: otMin, regPay: regPay, otPay: otPay, total: total, bank: round2(bank), cash: round2(total - bank)
+        salaried: sal !== null, rate: rate, mins: mins, otMin: otMin, regPay: regPay, otPay: otPay, total: total, bank: round2(bank), cash: round2(total - bank)
       };
     });
   }
@@ -1881,11 +1983,11 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 
   function payCard(r) {
     return '<article class="card pay' + (r.cash < 0 ? ' over' : '') + '" data-sid="' + esc(r.sid) + '">' +
-      '<div class="pay-head"><div><h3>' + esc(r.name) + '</h3><p>' + esc(r.position || ' ') + '</p><p class="warn" data-o="norate"' + (r.rate === 0 && r.mins > 0 ? '' : ' hidden') + '>No hourly rate set</p></div>' +
-      '<label class="field rate"><span>€ per hour</span><input class="num" type="number" inputmode="decimal" step="0.01" min="0" data-f="rate" value="' + r.rate.toFixed(2) + '"></label></div>' +
+      '<div class="pay-head"><div><h3>' + esc(r.name) + '</h3><p>' + esc(r.position || ' ') + '</p><p class="warn" data-o="norate"' + (r.rate === 0 && r.mins > 0 && !r.salaried ? '' : ' hidden') + '>No hourly rate set</p></div>' +
+      (r.salaried ? '<div class="field rate salary"><span>Weekly salary</span><b class="num">' + eur(r.regPay) + '</b></div></div>' : '<label class="field rate"><span>€ per hour</span><input class="num" type="number" inputmode="decimal" step="0.01" min="0" data-f="rate" value="' + r.rate.toFixed(2) + '"></label></div>') +
       '<dl class="stats">' +
       '<div><dt>Hours</dt><dd><span data-o="hours">' + fmtHM(r.mins) + '</span><small data-o="ot">' + (r.otMin ? fmtHM(r.otMin) + ' overtime' : '') + '</small></dd></div>' +
-      '<div><dt>Regular pay</dt><dd data-o="reg">' + eur(r.regPay) + '</dd></div>' +
+      '<div><dt>' + (r.salaried ? 'Salary' : 'Regular pay') + '</dt><dd data-o="reg">' + eur(r.regPay) + '</dd></div>' +
       '<div><dt>Overtime pay</dt><dd data-o="otpay">' + eur(r.otPay) + '</dd></div>' +
       '<div class="total"><dt>Total</dt><dd data-o="total">' + eur(r.total) + '</dd></div></dl>' +
       (r.offDays.length ? '<p class="hint">Days off: ' + r.offDays.map(function (d) { return esc(fDay.format(parse(d)) + ' ' + parse(d).getDate()); }).join(', ') + '</p>' : '') +
@@ -2136,7 +2238,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       setO(c, 'reg', eur(r.regPay)); setO(c, 'otpay', eur(r.otPay)); setO(c, 'total', eur(r.total)); setO(c, 'cash', eur(r.cash));
       c.classList.toggle('over', r.cash < 0);
       c.querySelector('[data-o="over"]').hidden = !(r.cash < 0);
-      c.querySelector('[data-o="norate"]').hidden = !(r.rate === 0 && r.mins > 0);
+      c.querySelector('[data-o="norate"]').hidden = !(r.rate === 0 && r.mins > 0 && !r.salaried);
     });
     var T = totalsOf(rows);
     var set = function (k, v) { var el = app.querySelector('[data-t="' + k + '"]'); if (el) el.textContent = v; };
@@ -2192,7 +2294,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       sortedStaff().filter(function (e) { return !onLeave(e[1], ui.day); }).forEach(function (e) { if (!findShift(dayWid(), e[0], ui.day) && !isOff(dayWid(), e[0], ui.day)) { var u2 = usualFor(e[0]); setDayTimes(e[0], u2.inT, u2.outT); } });
       refreshDay();
     }
-    else if (/^(code|fb|sup|br|leave|slip|auth|team|acct|staff|start|month|report)-/.test(act)) fbAct(act, b);
+    else if (/^(code|fb|sup|br|leave|slip|auth|team|acct|staff|start|month|report|fix)-/.test(act)) fbAct(act, b);
     else if (act === 'bk-email') backupEmail();
     else if (act === 'bk-save') { if (downloadBackup()) { markBackup(); ui.bkMsg = 'Backup file saved to your phone.'; ui.bkErr = false; } else { ui.bkMsg = 'Could not create the backup file.'; ui.bkErr = true; } render(); }
     else if (act === 'bk-restore-yes') restoreApply();

@@ -41,7 +41,7 @@ function cleanSchedule(s) {
   const shifts = (Array.isArray(s && s.shifts) ? s.shifts : [])
     .filter((x) => x && DATE.test(x.d) && TIME.test(x.i))
     .slice(0, 400)
-    .map((x) => ({ d: x.d, i: x.i, o: TIME.test(x.o) ? x.o : '' }));
+    .map((x) => { const o = { d: x.d, i: x.i, o: TIME.test(x.o) ? x.o : '' }; const w = (Array.isArray(x.w) ? x.w : []).filter((n) => typeof n === 'string' && n.trim()).slice(0, 20).map((n) => n.slice(0, 40)); if (w.length) o.w = w; return o; });
   const off = (Array.isArray(s && s.off) ? s.off : []).filter((d) => DATE.test(d)).slice(0, 400);
   return { name: String((s && s.name) || '').slice(0, 80), shifts, off, leave: !!(s && s.leave) };
 }
@@ -51,10 +51,10 @@ const fullSig = (s) => JSON.stringify([s.name, s.shifts, s.off, !!s.leave]);
 // What a supervisor's phone receives: everything except money (rates, bank, cash).
 const noMoney = (st) => {
   const staff = {}, weeks = {};
-  Object.keys(st.staff || {}).forEach((id) => { const { rate, bank, pay, ...rest } = st.staff[id]; staff[id] = rest; });
+  Object.keys(st.staff || {}).forEach((id) => { const { rate, bank, pay, salary, ...rest } = st.staff[id]; staff[id] = rest; });
   Object.keys(st.weeks || {}).forEach((wid) => {
     const w = st.weeks[wid], snap = {};
-    Object.keys(w.snap || {}).forEach((sid) => { const { rate, bank, ...rest } = w.snap[sid]; snap[sid] = rest; });
+    Object.keys(w.snap || {}).forEach((sid) => { const { rate, bank, salary, ...rest } = w.snap[sid]; snap[sid] = rest; });
     weeks[wid] = { ...w, snap, cash: {}, slips: {} };
   });
   return { staff, weeks, branches: st.branches || {}, settings: {} };
@@ -65,8 +65,8 @@ export default async (req) => {
   const path = url.pathname.replace(/^\/api\//, '').replace(/\/+$/, '');
   const G = { cfg: globalStore('config'), accounts: globalStore('accounts'), sessions: globalStore('sessions'), companies: globalStore('companies'), phones: globalStore('phones') };
   // The business this request is about; set once the caller is known.
-  let cid = null, cfg, sch, bak, subs, seen, pins, asks, slips;
-  const use = (c) => { cid = c; const S = storesFor(c); cfg = S.config; sch = S.schedules; bak = S.backup; subs = S.subs; seen = S.seen; pins = S.pins; asks = S.asks; slips = S.payslips; };
+  let cid = null, cfg, sch, bak, subs, seen, pins, asks, slips, fixes;
+  const use = (c) => { cid = c; const S = storesFor(c); fixes = S.fixes; cfg = S.config; sch = S.schedules; bak = S.backup; subs = S.subs; seen = S.seen; pins = S.pins; asks = S.asks; slips = S.payslips; };
   const body_ = async (max) => { try { return JSON.parse((await req.text()).slice(0, max || 2000)) || {}; } catch (e) { return {}; } };
 
   // Employee check: 'ok', 'setpin' (no code yet), 'wrongpin', or 'locked' (too many wrong tries).
@@ -104,6 +104,9 @@ export default async (req) => {
     if (keep.length !== list.length) await subs.setJSON(k, keep);
     return sent;
   };
+  // Hours an employee says were different from what the app shows, waiting for the manager.
+  const fixList = async () => ((await fixes.get('all', { type: 'json' })) || []);
+  const fixesForManager = async () => (await fixList()).map((f) => ({ id: f.id, k: f.k, name: f.name, d: f.d, i: f.i, o: f.o, note: f.note, at: f.at }));
   const statusOf = async (keys) => {
     const out = {};
     for (const k of keys) {
@@ -216,7 +219,7 @@ export default async (req) => {
       const sc = await staffCtx(url.searchParams.get('phone'), url.searchParams.get('c')); if (sc.err) return sc.err; const k = sc.k;
       const d = await sch.get(k, { type: 'json' });
       const a = await staffAuth(k); if (a !== 'ok') return denied(a);
-      return json(d);
+      return json({ ...d, fixes: (await fixList()).filter((f) => f.k === k).map((f) => ({ d: f.d, i: f.i, o: f.o, at: f.at })) });
     }
 
     if (path === 'enter' && req.method === 'POST') {
@@ -400,6 +403,7 @@ export default async (req) => {
       const sc = await staffCtx(b.phone, b.c); if (sc.err) return sc.err; const k = sc.k;
       const a = await staffAuth(k); if (a !== 'ok') return denied(a);
       await pins.delete(k); await subs.delete(k); await seen.delete(k); await asks.delete(k);
+      { const fl = await fixList(), kept = fl.filter((f) => f.k !== k); if (kept.length !== fl.length) await fixes.setJSON('all', kept); }
       return json({ ok: true });
     }
 
@@ -508,7 +512,7 @@ export default async (req) => {
             const snap = {};
             Object.keys(nw.snap || {}).forEach((sid) => {
               if (cw && cw.snap && cw.snap[sid]) snap[sid] = cw.snap[sid];
-              else if (staff[sid]) snap[sid] = { name: staff[sid].name, position: staff[sid].position || '', rate: Number(staff[sid].rate) || 0, bank: Number(staff[sid].bank) || 0 };
+              else if (staff[sid]) snap[sid] = { name: staff[sid].name, position: staff[sid].position || '', rate: Number(staff[sid].rate) || 0, bank: Number(staff[sid].bank) || 0, ...(staff[sid].branch ? { branch: staff[sid].branch } : {}), ...(staff[sid].payType === 'salary' ? { salary: Number(staff[sid].salary) || 0 } : {}) };
             });
             if (cw && cw.snap) Object.keys(cw.snap).forEach((sid) => { if (!snap[sid]) snap[sid] = cw.snap[sid]; });
             weeks[wid] = { cfg: cw ? cw.cfg : (lastCfg || nw.cfg || { lunch: 0, otAfter: 40, otPremium: 0 }), snap, shifts: Array.isArray(nw.shifts) ? nw.shifts : [], cash: cw ? cw.cash || {} : {}, off: nw.off && typeof nw.off === 'object' ? nw.off : {}, slips: cw ? cw.slips || {} : {} };
@@ -526,16 +530,17 @@ export default async (req) => {
       Object.keys(pq.keys || {}).forEach((k) => { if (!want[k]) delete pq.keys[k]; });
       if (Object.keys(pend).length) { pq.keys = Object.assign(pq.keys || {}, pend); pq.last = Date.now(); }
       await cfg.setJSON('pending', pq);
-      return json({ ok: true, rev, published: Object.keys(want).length, backedUp, notified, pending: Object.keys(pq.keys || {}).length, pendingSince: pq.last || null, status: await statusOf(Object.keys(want)) });
+      return json({ ok: true, fixes: await fixesForManager(), rev, published: Object.keys(want).length, backedUp, notified, pending: Object.keys(pq.keys || {}).length, pendingSince: pq.last || null, status: await statusOf(Object.keys(want)) });
     }
 
     if (path === 'data' && req.method === 'GET') {
       if (!(await signedIn())) return no();
       const role = me.role;
       const cur = await sharedState();
-      if (String(cur.rev) === url.searchParams.get('rev')) return json({ ok: true, same: true, rev: cur.rev, role });
+      const fx = await fixesForManager();
+      if (String(cur.rev) === url.searchParams.get('rev')) return json({ ok: true, same: true, rev: cur.rev, role, fixes: fx });
       const coRec = (await G.companies.get(cid, { type: 'json' })) || {};
-      return json({ ok: true, rev: cur.rev, role, company: coRec.name || '', has: cur.has, ...(role === 'supervisor' ? noMoney(cur) : { staff: cur.staff, weeks: cur.weeks, branches: cur.branches, settings: cur.settings }) });
+      return json({ ok: true, rev: cur.rev, role, fixes: fx, company: coRec.name || '', has: cur.has, ...(role === 'supervisor' ? noMoney(cur) : { staff: cur.staff, weeks: cur.weeks, branches: cur.branches, settings: cur.settings }) });
     }
 
     if (path === 'backup' && req.method === 'GET') {
@@ -608,6 +613,43 @@ export default async (req) => {
       if (!sl) return json({ error: 'notfound' }, 404);
       const pdf = await payslipPdf(sl, wid, { fullPps: true });
       return new Response(pdf, { status: 200, headers: { 'content-type': 'application/pdf', 'content-disposition': 'inline; filename="' + payslipFileName(sl, wid) + '"', 'cache-control': 'no-store' } });
+    }
+
+    if (path === 'fix' && req.method === 'POST') {
+      // An employee says a day's hours were different: keep it for the manager and tell their phone(s).
+      const body = await body_(1500);
+      const sc = await staffCtx(body.phone, body.c); if (sc.err) return sc.err; const k = sc.k;
+      const d = await sch.get(k, { type: 'json' });
+      const a = await staffAuth(k); if (a !== 'ok') return denied(a);
+      const day = String(body.d || ''), i = String(body.i || ''), o = String(body.o || '');
+      const today = new Date().toISOString().slice(0, 10), from = new Date(Date.now() - 22 * 86400000).toISOString().slice(0, 10), to = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      if (!DATE.test(day) || !TIME.test(i) || !TIME.test(o) || day < from || day > to) return json({ error: 'bad' }, 400);
+      const all = (await fixList()).filter((f) => !(f.k === k && f.d === day));
+      if (all.filter((f) => f.k === k).length >= 14) return json({ error: 'toomany' }, 429);
+      const f = { id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), k, name: (d && d.name) || 'An employee', d: day, i, o, note: String(body.note || '').slice(0, 300), at: new Date().toISOString() };
+      all.push(f); await fixes.setJSON('all', all.slice(-300));
+      const r = await cfg.get('remind', { type: 'json' });
+      const when = new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+      if (r && r.subs && r.subs.length) {
+        const v = await vapid();
+        for (const sub of r.subs) {
+          try { await webpush.sendNotification(sub, JSON.stringify({ title: 'My Shifts', body: f.name + ' says ' + when + ' was ' + i + '–' + o + '. Tap to check.', tag: 'fix-' + f.id }), { TTL: 86400, urgency: 'high', vapidDetails: { subject: url.origin, publicKey: v.publicKey, privateKey: v.privateKey } }); } catch (e) { /* shown in the manager app either way */ }
+        }
+      }
+      return json({ ok: true, today });
+    }
+
+    if (path === 'fix-done' && req.method === 'POST') {
+      // The manager used or dismissed an employee's hours.
+      if (!(await signedIn())) return no();
+      const body = await body_(200), id = String(body.id || '');
+      const all = await fixList(), left = all.filter((f) => f.id !== id), f = all.find((x) => x.id === id);
+      if (left.length !== all.length) await fixes.setJSON('all', left);
+      if (f) {
+        const when = new Date(f.d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+        try { await notify(f.k, body.used ? 'Your manager changed your hours for ' + when + ' to ' + f.i + '–' + f.o + '.' : 'Your manager checked your hours for ' + when + ' and kept them as they were.'); } catch (e) { /* the app shows it either way */ }
+      }
+      return json({ ok: true, fixes: await fixesForManager() });
     }
 
     if (path === 'ask' && req.method === 'POST') {

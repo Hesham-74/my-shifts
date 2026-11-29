@@ -3,7 +3,7 @@
 // is the company "legacy" and keeps its original keys without a prefix.
 import { getStore } from '@netlify/blobs';
 
-const NAMES = ['config', 'schedules', 'backup', 'subs', 'seen', 'pins', 'asks', 'payslips'];
+const NAMES = ['config', 'schedules', 'backup', 'subs', 'seen', 'pins', 'asks', 'payslips', 'fixes'];
 const prefixOf = (cid) => (cid === 'legacy' ? '' : cid + '/');
 
 function scoped(store, cid) {
