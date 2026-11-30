@@ -41,7 +41,7 @@ function cleanSchedule(s) {
   const shifts = (Array.isArray(s && s.shifts) ? s.shifts : [])
     .filter((x) => x && DATE.test(x.d) && TIME.test(x.i))
     .slice(0, 400)
-    .map((x) => { const o = { d: x.d, i: x.i, o: TIME.test(x.o) ? x.o : '' }; const w = (Array.isArray(x.w) ? x.w : []).filter((n) => typeof n === 'string' && n.trim()).slice(0, 20).map((n) => n.slice(0, 40)); if (w.length) o.w = w; return o; });
+    .map((x) => { const o = { d: x.d, i: x.i, o: TIME.test(x.o) ? x.o : '' }; if (Number.isInteger(x.m) && x.m > 0 && x.m <= 1440 && o.o) o.m = x.m; const w = (Array.isArray(x.w) ? x.w : []).filter((n) => typeof n === 'string' && n.trim()).slice(0, 20).map((n) => n.slice(0, 40)); if (w.length) o.w = w; return o; });
   const off = (Array.isArray(s && s.off) ? s.off : []).filter((d) => DATE.test(d)).slice(0, 400);
   return { name: String((s && s.name) || '').slice(0, 80), shifts, off, leave: !!(s && s.leave) };
 }

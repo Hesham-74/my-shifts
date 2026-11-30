@@ -75,6 +75,16 @@ ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .time { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 19px; font-weight: 600; }
 .off { font-weight: 600; color: var(--ink-2); }
 .none { color: var(--ink-2); opacity: .65; }
+.sh { font-family: inherit; font-size: 13px; font-weight: 700; color: var(--ink-2); margin-left: 6px; letter-spacing: 0; }
+.wksum { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 10px; margin-top: 10px; padding: 12px 10px 2px; border-top: 2px solid var(--ink, #0E1A2E); }
+.wksum span { font-weight: 700; }
+.wksum b { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 22px; }
+.wksum small { grid-column: 1 / -1; color: var(--ink-2); font-size: 13px; }
+.hrsum { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--accent-soft); }
+.hrsum div { display: grid; }
+.hrsum span { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
+.hrsum b { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 26px; line-height: 1.1; }
+.hrsum small { color: var(--ink-2); font-size: 13px; }
 .mates { font-size: 13px; color: var(--ink-2); margin: -1px 0 3px; overflow-wrap: anywhere; }
 .linkbtn { justify-self: start; background: none; border: 0; padding: 4px 0 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--brass, #B98A33); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .fixsent { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-top: 3px; }
@@ -150,6 +160,7 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
   var todayISO = function () { return iso(new Date()); };
   var toMin = function (t) { if (!t) return NaN; var p = t.split(':').map(Number); return p[0] * 60 + p[1]; };
   var fShort = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
+  var fMonth = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' });
   var fDay = new Intl.DateTimeFormat('en-GB', { weekday: 'short' });
   var fWhen = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   var ICON = {
@@ -301,6 +312,19 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
 
   function setStatus(t, err) { statusEl.textContent = t || ''; statusEl.className = 'status' + (err ? ' err' : ''); }
 
+  /* Hours: each shift's hours come from the manager's app, after any break. */
+  var hm = function (m) { m = Math.round(m || 0); return Math.floor(m / 60) + ':' + pad(m % 60); };
+  function shiftDone(x) {
+    if (!x.o) return false;
+    var end = parse(x.d), p = x.o.split(':').map(Number), q = x.i.split(':').map(Number);
+    end.setHours(p[0], p[1], 0, 0); if (p[0] * 60 + p[1] <= q[0] * 60 + q[1]) end.setDate(end.getDate() + 1);
+    return end.getTime() <= Date.now();
+  }
+  function hoursIn(d, from, to) {
+    var all = 0, done = 0;
+    (d.shifts || []).forEach(function (x) { if (x.d < from || x.d > to || !x.m) return; all += x.m; if (shiftDone(x)) done += x.m; });
+    return { all: all, done: done };
+  }
   function nextShift(d) {
     var now = Date.now(), best = null;
     (d.shifts || []).forEach(function (x) {
@@ -372,23 +396,28 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
       return '<button class="btn" data-act="slip-back" style="justify-self:start">Back to my times</button><section class="card">' + slipView(saved.slips[ui.slipOpen].slip || {}) + '</section>' +
         '<button class="btn primary" data-act="slip-pdf">' + (ui.pdfBusy ? 'Making the PDF…' : 'Download as PDF') + '</button>';
     }
-    var d = saved.data, today = todayISO(), wk = ui.wk, minWk = mondayOf(addDays(today, -14)), maxWk = addDays(mondayOf(today), 56), nx = nextShift(d);
+    var d = saved.data, today = todayISO(), wk = ui.wk, minWk = mondayOf(addDays(today, -14) < today.slice(0, 8) + '01' ? addDays(today, -14) : today.slice(0, 8) + '01'), maxWk = addDays(mondayOf(today), 56), nx = nextShift(d);
     var h = '<section class="card"><p class="hi">Hi ' + esc(d.name) + '</p>' + (saved.company ? '<p class="hint" style="margin:-4px 0 8px">' + esc(saved.company) + '</p>' : '') + (d.leave ? '<p class="hint" style="margin-bottom:8px"><strong>You are marked as on leave.</strong> Tell your manager when you are back.</p>' : '') + (nx ?
       '<div class="next"><b>' + (nx.live ? 'Working now' : 'Next shift') + '</b><span class="big">' + esc(times(nx.s)) + '</span><span class="when">' + esc(fDay.format(nx.st) + ' ' + fShort.format(nx.st)) + '</span></div>' :
-      '<p class="hint">No upcoming shifts recorded yet.</p>') + '</section>';
+      '<p class="hint">No upcoming shifts recorded yet.</p>') + (function () {
+        var mo = hoursIn(d, today.slice(0, 8) + '01', today);
+        return '<div class="hrsum"><div><span>Worked this month</span><b>' + hm(mo.done) + '</b><small>hours</small></div><div><span>' + esc(fMonth.format(parse(today))) + '</span><small>from the 1st to today</small></div></div>';
+      })() + '</section>';
     h += '<section class="card"><div class="weeknav"><button class="icon" data-act="prev" aria-label="Previous week"' + (wk <= minWk ? ' disabled' : '') + '>' + ICON.left + '</button>' +
       '<div class="weeklabel"><strong>' + esc(fShort.format(parse(wk)) + ' – ' + fShort.format(parse(addDays(wk, 6)))) + '</strong><span>' + (wk === mondayOf(today) ? 'This week' : 'Monday to Sunday') + '</span></div>' +
       '<button class="icon" data-act="next" aria-label="Next week"' + (wk >= maxWk ? ' disabled' : '') + '>' + ICON.right + '</button></div><ul>';
     for (var i = 0; i < 7; i++) {
       var ds = addDays(wk, i), dt = parse(ds);
       var list = d.shifts.filter(function (x) { return x.d === ds; });
-      var body = list.length ? list.map(function (x) { return '<span class="time">' + esc(times(x)) + '</span>' + (x.w && x.w.length ? '<span class="mates">With ' + esc(x.w.join(', ')) + '</span>' : ''); }).join('') :
+      var body = list.length ? list.map(function (x) { return '<span class="time">' + esc(times(x)) + (x.m ? ' <small class="sh">' + hm(x.m) + ' h</small>' : '') + '</span>' + (x.w && x.w.length ? '<span class="mates">With ' + esc(x.w.join(', ')) + '</span>' : ''); }).join('') :
         (d.off.indexOf(ds) > -1 ? '<span class="off">Day off</span>' : '<span class="none">Not scheduled</span>');
       body += fixHTML(d, ds, list);
       var form = ui.fixDay === ds ? fixFormHTML(ds) : '';
       h += '<li class="day' + (ds === today ? ' today' : '') + '"><div class="d"><b>' + fDay.format(dt) + '</b><span>' + fShort.format(dt) + '</span></div><div class="t">' + body + '</div>' + form + '</li>';
     }
-    h += '</ul></section><div class="row"><button class="btn" data-act="this">This week</button><button class="btn" data-act="refresh">Refresh</button></div>' + slipsHTML() + pushHTML() +
+    var wh = hoursIn(d, wk, addDays(wk, 6));
+    var wks = wh.all ? '<div class="wksum"><span>Hours this week</span><b>' + hm(wh.all) + '</b>' + (wh.done < wh.all ? '<small>' + hm(wh.done) + ' worked so far, ' + hm(wh.all - wh.done) + ' still to come</small>' : '<small>All worked</small>') + '</div>' : '';
+    h += '</ul>' + wks + '</section><div class="row"><button class="btn" data-act="this">This week</button><button class="btn" data-act="refresh">Refresh</button></div>' + slipsHTML() + pushHTML() +
       '<section class="card"><p style="margin-bottom:10px">Worked a day that is not shown here?</p><button class="btn" data-act="ask">Tell my manager my hours are missing</button><p class="msg' + (ui.askErr ? ' err' : '') + '" role="status">' + esc(ui.askMsg || '') + '</p></section>';
     var upd = d.upd ? new Date(d.upd) : null;
     h += '<p class="hint">' + (ui.online ? '' : 'You are offline. Showing the last times saved on this phone. ') +

@@ -590,10 +590,10 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   }
   /* What a worker may see: name, shifts and days off. No rates, pay, bank or cash. */
   function buildSchedule(sid) {
-    var from = addDays(todayISO(), -14), shifts = [], off = [];
+    var from = addDays(todayISO(), -14), ms = todayISO().slice(0, 8) + '01', shifts = [], off = []; if (ms < from) from = ms;
     Object.keys(state.weeks).forEach(function (wid) {
       var w = state.weeks[wid]; if (addDays(wid, 6) < from) return;
-      (w.shifts || []).forEach(function (x) { if (x.sid === sid && x.date >= from && x.in) shifts.push({ d: x.date, i: x.in, o: x.out || '' }); });
+      (w.shifts || []).forEach(function (x) { if (x.sid === sid && x.date >= from && x.in) shifts.push({ d: x.date, i: x.in, o: x.out || '', m: x.out ? shiftMin(x, cfgOf(wid)) : 0 }); });
       Object.keys(w.off || {}).forEach(function (d) { if (d >= from && (w.off[d] || []).indexOf(sid) > -1) off.push(d); });
     });
     shifts.sort(function (a, b) { return a.d.localeCompare(b.d) || a.i.localeCompare(b.i); }); off.sort();
