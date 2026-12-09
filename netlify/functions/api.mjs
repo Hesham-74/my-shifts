@@ -256,7 +256,8 @@ export default async (req) => {
     }
 
     if (path === 'admin-remind' && req.method === 'POST') {
-      if (!(await signedIn())) return no();
+      // Only owners and managers may configure the private manager reminder subscription.
+      if (!(await signedIn('admin'))) return no();
       const body = await body_(5000);
       const cur = (await cfg.get('remind', { type: 'json' })) || { subs: [] };
       const sub = body.sub;
