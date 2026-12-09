@@ -72,7 +72,7 @@ export default async (req) => {
   // Employee check: 'ok', 'setpin' (no code yet), 'wrongpin', or 'locked' (too many wrong tries).
   const staffAuth = async (k) => {
     const pin = await pins.get(k, { type: 'json' });
-    if (!pin) return 'setpin';
+    if (!pin || pin.activationHash || !pin.hash || !pin.salt) return 'setpin';
     if (pin.lockUntil && Date.now() < pin.lockUntil) return 'locked';
     const t = tokenOf();
     if (!t) return 'wrongpin';
@@ -114,7 +114,8 @@ export default async (req) => {
       const sn = await seen.get(k, { type: 'json' });
       const sl = (await subs.get(k, { type: 'json' })) || [];
       const ak = await asks.get(k, { type: 'json' });
-      out[k] = { ask: ak ? ak.at : null, pin: !!(await pins.get(k, { type: 'json' })), chg: d.chg || null, seen: sn && sn.upd === d.upd ? sn.at : null, lastSeen: sn ? sn.at : null, push: sl.length > 0 };
+      const pinRec = await pins.get(k, { type: 'json' });
+      out[k] = { ask: ak ? ak.at : null, pin: !!(pinRec && pinRec.hash && !pinRec.activationHash), chg: d.chg || null, seen: sn && sn.upd === d.upd ? sn.at : null, lastSeen: sn ? sn.at : null, push: sl.length > 0 };
     }
     return out;
   };
@@ -232,14 +233,29 @@ export default async (req) => {
       }
       use(co);
       const r = await G.companies.get(co, { type: 'json' });
-      return json({ ok: true, c: co, company: (r && r.name) || '', hasPin: !!(await pins.get(k, { type: 'json' })) });
+      const savedPin = await pins.get(k, { type: 'json' });
+      return json({ ok: true, c: co, company: (r && r.name) || '', hasPin: !!(savedPin && savedPin.hash && !savedPin.activationHash) });
     }
 
     if (path === 'setpin' && req.method === 'POST') {
       const b = await body_(300), t = tokenOf();
       if (!t) return json({ error: 'bad' }, 400);
       const sc = await staffCtx(b.phone, b.c); if (sc.err) return sc.err; const k = sc.k;
-      if (await pins.get(k, { type: 'json' })) return json({ error: 'haspin' }, 409);
+      const current = await pins.get(k, { type: 'json' });
+      if (current && current.hash && !current.activationHash) return json({ error: 'haspin' }, 409);
+      const code = String(b.activationCode || '').trim().toLowerCase();
+      if (!current || !current.activationHash || !current.activationSalt || !current.activationExp || current.activationExp < Date.now()) return json({ error: 'activation_required' }, 403);
+      if (!/^[a-f0-9]{18}$/.test(code)) return json({ error: 'activation_invalid' }, 403);
+      const supplied = sha(current.activationSalt + ':' + code);
+      if (supplied !== current.activationHash) {
+        const attempts = (current.activationAttempts || 0) + 1;
+        if (attempts >= 5) await pins.delete(k);
+        else await pins.setJSON(k, { ...current, activationAttempts: attempts });
+        await sleep(500);
+        return json({ error: attempts >= 5 ? 'activation_locked' : 'activation_invalid' }, 403);
+      }
+      // Consume the activation record before installing the employee's PIN.
+      await pins.delete(k);
       const salt = randomBytes(16).toString('hex');
       await pins.setJSON(k, { salt, hash: hashOf(t, salt), fails: 0 });
       return json({ ok: true });
@@ -283,8 +299,14 @@ export default async (req) => {
       if (!(await signedIn('admin'))) return no();
       const body = await body_(300);
       const k = phoneKey(body.phone);
-      await pins.delete(k); await subs.delete(k);
-      return json({ ok: true, status: await statusOf([k]) });
+      if (k.length < 7 || !(await sch.get(k, { type: 'json' }))) return json({ error: 'notfound' }, 404);
+      // Replace the existing PIN with a short-lived activation credential, revoking the old PIN immediately.
+      const activationCode = randomBytes(9).toString('hex');
+      const activationSalt = randomBytes(16).toString('hex');
+      const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+      await pins.setJSON(k, { activationSalt, activationHash: sha(activationSalt + ':' + activationCode), activationExp: expiresAt, activationAttempts: 0 });
+      await subs.delete(k);
+      return json({ ok: true, activationCode, expiresAt, status: await statusOf([k]) });
     }
 
     if (path === 'login' && req.method === 'POST') {
