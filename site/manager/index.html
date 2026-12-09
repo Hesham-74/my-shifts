@@ -1227,7 +1227,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       '<label class="field"><span>Phone number (their login to the staff app)</span><input type="tel" inputmode="tel" autocomplete="off" data-f="st-phone" placeholder="085 123 4567" value="' + esc(s.phone || '') + '"></label>' +
       '<div class="coderow"><p class="hint seen' + (/not seen yet/.test(seenLine(s)) ? ' wait' : /^Seen/.test(seenLine(s)) ? ' ok' : '') + '" data-seen role="status">' + esc(seenLine(s)) + '</p><div class="cbtns"><button class="btn" data-act="code-send">Send app link to ' + esc(s.name) + '</button>' +
       '<button class="btn" data-act="code-nudge">Remind to check times</button>' +
-      '<button class="btn' + (ui.pinReset === id ? ' danger' : '') + '" data-act="code-reset">' + (ui.pinReset === id ? 'Tap again: they must make a new code' : 'Reset their code') + '</button></div></div>';
+      '<button class="btn' + (ui.pinReset === id ? ' danger' : '') + '" data-act="code-reset">' + (ui.pinReset === id ? 'Tap again: issue a new activation code' : 'Create / reset activation code') + '</button></div></div>';
   }
   function publishHTML() {
     var f = netCfg(), on = fbOn();
@@ -1305,7 +1305,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
     if (act === 'code-send') {
       var sid = cardSid(b), s = state.staff[sid]; if (!s) return;
       if (phoneKey(s.phone).length < 7) { toast('Enter ' + s.name + '’s phone number first.'); return; }
-      var text = 'Hi ' + s.name + ',\nSee your work times here: ' + location.origin + '/\n(iPhone: Share, then Add to Home Screen. Android: menu, then Install app.)\nOpen it and enter your phone number: ' + s.phone + '\nThe first time, you choose your own code.';
+      var text = 'Hi ' + s.name + ',\nSee your work times here: ' + location.origin + '/\n(iPhone: Share, then Add to Home Screen. Android: menu, then Install app.)\nOpen it and enter your phone number: ' + s.phone + '\nAsk your manager for your one-time activation code, then choose your private PIN.';
       if (navigator.share) { navigator.share({ text: text }).catch(function () {}); return; }
       try { navigator.clipboard.writeText(text).then(function () { toast('Message copied. Paste it into WhatsApp.'); }, function () { toast(text); }); } catch (e) { toast(text); }
     } else if (act === 'code-reset') {
@@ -1317,7 +1317,11 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       ui.pinReset = null;
       netApi('POST', 'resetpin', { phone: s3.phone }).then(function (res) {
         netRun.status = netRun.status || {}; Object.keys(res.status || {}).forEach(function (k) { netRun.status[k] = res.status[k]; });
-        render(); toast(s3.name + ' can now make a new code in the staff app.');
+        var shareText = 'My Shifts activation code for ' + s3.name + ': ' + res.activationCode + '\nThis code expires in 24 hours and can be used once. Open ' + location.origin + '/, enter your phone number, then enter this code and choose a private PIN.';
+        render();
+        if (navigator.share) navigator.share({ text: shareText }).then(function () { toast('Activation code shared with ' + s3.name + '.'); }, function () { toast('Activation code: ' + res.activationCode + ' (expires in 24 hours). Share it privately.'); });
+        else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(shareText).then(function () { toast('Activation instructions copied. Send them privately to ' + s3.name + '.'); }, function () { toast('Activation code: ' + res.activationCode + ' (expires in 24 hours). Share it privately.'); });
+        else toast('Activation code: ' + res.activationCode + ' (expires in 24 hours). Share it privately.');
       }, function (e) { render(); toast(netWhy(e)); });
     } else if (act === 'code-nudge') {
       var sid4 = cardSid(b), s4 = state.staff[sid4]; if (!s4) return;

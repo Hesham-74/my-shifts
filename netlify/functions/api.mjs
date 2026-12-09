@@ -5,6 +5,9 @@
 //               GET /api/schedule, /api/payslips              (phone + their own code, plus the business id "c")
 //   Managers:   PUT /api/sync, GET /api/data | backup | status, POST /api/nudge | admin-remind | resetpin
 import { createHash, randomBytes, randomInt, timingSafeEqual, scrypt as scryptCb } from 'node:crypto';
+import { makeActivationRecord } from '../lib/staff-activation.mjs';
+import { neon } from '@neondatabase/serverless';
+import { createActivationStore } from '../lib/staff-activation-store.mjs';
 import webpush from 'web-push';
 import { storesFor, globalStore, phoneKey } from '../lib/tenant.mjs';
 import { payslipPdf, payslipFileName } from '../lib/payslip-pdf.mjs';
@@ -18,6 +21,9 @@ const scrypt = (pw, salt) => new Promise((res, rej) => scryptCb(String(pw), salt
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CID = /^(legacy|c[a-f0-9]{12})$/;
 const DAY = 86400000;
+const activationStore = process.env.DATABASE_URL
+  ? createActivationStore(neon(process.env.DATABASE_URL))
+  : null;
 // Roles, highest first. "admin" is the name accounts had before managers existed: it means owner.
 const ROLES = ['owner', 'manager', 'supervisor'];
 const roleName = (r) => (r === 'admin' ? 'owner' : ROLES.indexOf(r) > -1 ? r : 'supervisor');
@@ -72,7 +78,7 @@ export default async (req) => {
   // Employee check: 'ok', 'setpin' (no code yet), 'wrongpin', or 'locked' (too many wrong tries).
   const staffAuth = async (k) => {
     const pin = await pins.get(k, { type: 'json' });
-    if (!pin) return 'setpin';
+    if (!pin || pin.activationHash || !pin.hash || !pin.salt) return 'setpin';
     if (pin.lockUntil && Date.now() < pin.lockUntil) return 'locked';
     const t = tokenOf();
     if (!t) return 'wrongpin';
@@ -114,7 +120,8 @@ export default async (req) => {
       const sn = await seen.get(k, { type: 'json' });
       const sl = (await subs.get(k, { type: 'json' })) || [];
       const ak = await asks.get(k, { type: 'json' });
-      out[k] = { ask: ak ? ak.at : null, pin: !!(await pins.get(k, { type: 'json' })), chg: d.chg || null, seen: sn && sn.upd === d.upd ? sn.at : null, lastSeen: sn ? sn.at : null, push: sl.length > 0 };
+      const pinRec = await pins.get(k, { type: 'json' });
+      out[k] = { ask: ak ? ak.at : null, pin: !!(pinRec && pinRec.hash && !pinRec.activationHash), chg: d.chg || null, seen: sn && sn.upd === d.upd ? sn.at : null, lastSeen: sn ? sn.at : null, push: sl.length > 0 };
     }
     return out;
   };
@@ -215,6 +222,21 @@ export default async (req) => {
   };
 
   try {
+    // Temporary, read-only Neon connectivity probe, enabled only on Netlify Deploy Previews.
+    // It reveals no connection details or application data.
+    if (path === 'db-check' && req.method === 'GET') {
+      if (process.env.CONTEXT !== 'deploy-preview') return json({ error: 'notfound' }, 404);
+      if (!process.env.DATABASE_URL) return json({ ok: false, database: 'missing_configuration' }, 503);
+      try {
+        const sql = neon(process.env.DATABASE_URL);
+        const rows = await sql`SELECT 1 AS connected, to_regclass('public.staff_activation_codes') IS NOT NULL AS table_exists`;
+        const row = rows && rows[0] ? rows[0] : {};
+        return json({ ok: row.connected === 1 && row.table_exists === true, database: row.connected === 1 ? 'connected' : 'failed', activationTable: row.table_exists === true ? 'present' : 'missing' });
+      } catch (e) {
+        return json({ ok: false, database: 'connection_failed' }, 503);
+      }
+    }
+
     if (path === 'schedule' && req.method === 'GET') {
       const sc = await staffCtx(url.searchParams.get('phone'), url.searchParams.get('c')); if (sc.err) return sc.err; const k = sc.k;
       const d = await sch.get(k, { type: 'json' });
@@ -232,14 +254,27 @@ export default async (req) => {
       }
       use(co);
       const r = await G.companies.get(co, { type: 'json' });
-      return json({ ok: true, c: co, company: (r && r.name) || '', hasPin: !!(await pins.get(k, { type: 'json' })) });
+      const savedPin = await pins.get(k, { type: 'json' });
+      return json({ ok: true, c: co, company: (r && r.name) || '', hasPin: !!(savedPin && savedPin.hash && !savedPin.activationHash) });
     }
 
     if (path === 'setpin' && req.method === 'POST') {
       const b = await body_(300), t = tokenOf();
       if (!t) return json({ error: 'bad' }, 400);
       const sc = await staffCtx(b.phone, b.c); if (sc.err) return sc.err; const k = sc.k;
-      if (await pins.get(k, { type: 'json' })) return json({ error: 'haspin' }, 409);
+      if (!activationStore) return json({ error: 'activation_unavailable' }, 503);
+      const current = await pins.get(k, { type: 'json' });
+      if (current && current.hash && !current.activationHash) return json({ error: 'haspin' }, 409);
+      const code = String(b.activationCode || '').trim().toLowerCase();
+      const check = await activationStore.consume(cid, k, code, sha);
+      if (!check.ok) {
+        if (check.reason === 'expired') return json({ error: 'activation_expired' }, 403);
+        if (check.reason === 'missing') return json({ error: 'activation_required' }, 403);
+        if (check.reason === 'locked') return json({ error: 'activation_locked' }, 403);
+        await sleep(500);
+        return json({ error: 'activation_invalid' }, 403);
+      }
+      // Neon atomically consumes the credential; only the winning request reaches this PIN write.
       const salt = randomBytes(16).toString('hex');
       await pins.setJSON(k, { salt, hash: hashOf(t, salt), fails: 0 });
       return json({ ok: true });
@@ -256,7 +291,8 @@ export default async (req) => {
     }
 
     if (path === 'admin-remind' && req.method === 'POST') {
-      if (!(await signedIn())) return no();
+      // Only owners and managers may configure the private manager reminder subscription.
+      if (!(await signedIn('admin'))) return no();
       const body = await body_(5000);
       const cur = (await cfg.get('remind', { type: 'json' })) || { subs: [] };
       const sub = body.sub;
@@ -282,8 +318,16 @@ export default async (req) => {
       if (!(await signedIn('admin'))) return no();
       const body = await body_(300);
       const k = phoneKey(body.phone);
-      await pins.delete(k); await subs.delete(k);
-      return json({ ok: true, status: await statusOf([k]) });
+      if (k.length < 7 || !(await sch.get(k, { type: 'json' }))) return json({ error: 'notfound' }, 404);
+      // Replace the existing PIN with a short-lived activation credential, revoking the old PIN immediately.
+      const activationCode = randomBytes(9).toString('hex');
+      const activationSalt = randomBytes(16).toString('hex');
+      const { record, expiresAt } = makeActivationRecord({ code: activationCode, salt: activationSalt, hash: sha });
+      if (!activationStore) return json({ error: 'activation_unavailable' }, 503);
+      await activationStore.issue(cid, k, record);
+      await pins.delete(k);
+      await subs.delete(k);
+      return json({ ok: true, activationCode, expiresAt, status: await statusOf([k]) });
     }
 
     if (path === 'login' && req.method === 'POST') {
