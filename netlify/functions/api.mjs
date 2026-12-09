@@ -469,12 +469,23 @@ export default async (req) => {
       if (cur.has && cur.rev > 0 && body.baseRev !== cur.rev) return json({ error: 'stale', rev: cur.rev, ...(role === 'supervisor' ? noMoney(cur) : { staff: cur.staff, weeks: cur.weeks, branches: cur.branches, settings: cur.settings }) }, 409);
       if (role === 'supervisor' && !cur.has) return json({ error: 'nodata' }, 409);
       const want = {};
-      Object.keys(body.schedules || {}).slice(0, 300).forEach((p) => { const k = phoneKey(p); if (k.length >= 7 && !want[k]) want[k] = cleanSchedule(body.schedules[p]); });
+      // Supervisors may update schedules only for employees already registered by the owner/manager.
+      const supervisorPhones = role === 'supervisor'
+        ? new Set(Object.values(cur.staff || {}).map((s) => phoneKey(s && s.phone)).filter((k) => k.length >= 7))
+        : null;
+      Object.keys(body.schedules || {}).slice(0, 300).forEach((p) => {
+        const k = phoneKey(p);
+        if (k.length >= 7 && !want[k] && (!supervisorPhones || supervisorPhones.has(k))) want[k] = cleanSchedule(body.schedules[p]);
+      });
       const { blobs } = await sch.list();
-      for (const b of blobs) if (!want[b.key]) {
-        await sch.delete(b.key); await subs.delete(b.key); await seen.delete(b.key); await pins.delete(b.key); await asks.delete(b.key);
-        const ix = ((await G.phones.get(b.key, { type: 'json' })) || []).filter((x) => x !== cid);
-        if (ix.length) await G.phones.setJSON(b.key, ix); else await G.phones.delete(b.key);
+      // Only owners/managers can remove staff schedules. A supervisor's partial or altered payload
+      // must never delete another employee's schedule, PIN, notification subscription or read state.
+      if (role !== 'supervisor') {
+        for (const b of blobs) if (!want[b.key]) {
+          await sch.delete(b.key); await subs.delete(b.key); await seen.delete(b.key); await pins.delete(b.key); await asks.delete(b.key);
+          const ix = ((await G.phones.get(b.key, { type: 'json' })) || []).filter((x) => x !== cid);
+          if (ix.length) await G.phones.setJSON(b.key, ix); else await G.phones.delete(b.key);
+        }
       }
       const had = {}; blobs.forEach((b) => { had[b.key] = 1; });
       for (const k of Object.keys(want)) {
