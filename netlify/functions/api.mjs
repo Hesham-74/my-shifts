@@ -222,6 +222,21 @@ export default async (req) => {
   };
 
   try {
+    // Temporary, read-only Neon connectivity probe, enabled only on Netlify Deploy Previews.
+    // It reveals no connection details or application data.
+    if (path === 'db-check' && req.method === 'GET') {
+      if (process.env.CONTEXT !== 'deploy-preview') return json({ error: 'notfound' }, 404);
+      if (!process.env.DATABASE_URL) return json({ ok: false, database: 'missing_configuration' }, 503);
+      try {
+        const sql = neon(process.env.DATABASE_URL);
+        const rows = await sql`SELECT 1 AS connected, to_regclass('public.staff_activation_codes') IS NOT NULL AS table_exists`;
+        const row = rows && rows[0] ? rows[0] : {};
+        return json({ ok: row.connected === 1 && row.table_exists === true, database: row.connected === 1 ? 'connected' : 'failed', activationTable: row.table_exists === true ? 'present' : 'missing' });
+      } catch (e) {
+        return json({ ok: false, database: 'connection_failed' }, 503);
+      }
+    }
+
     if (path === 'schedule' && req.method === 'GET') {
       const sc = await staffCtx(url.searchParams.get('phone'), url.searchParams.get('c')); if (sc.err) return sc.err; const k = sc.k;
       const d = await sch.get(k, { type: 'json' });
