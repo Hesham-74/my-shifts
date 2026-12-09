@@ -5,6 +5,7 @@
 //               GET /api/schedule, /api/payslips              (phone + their own code, plus the business id "c")
 //   Managers:   PUT /api/sync, GET /api/data | backup | status, POST /api/nudge | admin-remind | resetpin
 import { createHash, randomBytes, randomInt, timingSafeEqual, scrypt as scryptCb } from 'node:crypto';
+import { makeActivationRecord, verifyActivation } from '../lib/staff-activation.mjs';
 import webpush from 'web-push';
 import { storesFor, globalStore, phoneKey } from '../lib/tenant.mjs';
 import { payslipPdf, payslipFileName } from '../lib/payslip-pdf.mjs';
@@ -244,15 +245,14 @@ export default async (req) => {
       const current = await pins.get(k, { type: 'json' });
       if (current && current.hash && !current.activationHash) return json({ error: 'haspin' }, 409);
       const code = String(b.activationCode || '').trim().toLowerCase();
-      if (!current || !current.activationHash || !current.activationSalt || !current.activationExp || current.activationExp < Date.now()) return json({ error: 'activation_required' }, 403);
-      if (!/^[a-f0-9]{18}$/.test(code)) return json({ error: 'activation_invalid' }, 403);
-      const supplied = sha(current.activationSalt + ':' + code);
-      if (supplied !== current.activationHash) {
-        const attempts = (current.activationAttempts || 0) + 1;
-        if (attempts >= 5) await pins.delete(k);
-        else await pins.setJSON(k, { ...current, activationAttempts: attempts });
+      const check = verifyActivation(current, code, { hash: sha });
+      if (!check.ok) {
+        if (check.reason === 'expired') { await pins.delete(k); return json({ error: 'activation_expired' }, 403); }
+        if (check.reason === 'missing') return json({ error: 'activation_required' }, 403);
+        if (check.reason === 'locked') { await pins.delete(k); return json({ error: 'activation_locked' }, 403); }
+        await pins.setJSON(k, { ...current, activationAttempts: check.attempts });
         await sleep(500);
-        return json({ error: attempts >= 5 ? 'activation_locked' : 'activation_invalid' }, 403);
+        return json({ error: 'activation_invalid' }, 403);
       }
       // Consume the activation record before installing the employee's PIN.
       await pins.delete(k);
@@ -303,8 +303,8 @@ export default async (req) => {
       // Replace the existing PIN with a short-lived activation credential, revoking the old PIN immediately.
       const activationCode = randomBytes(9).toString('hex');
       const activationSalt = randomBytes(16).toString('hex');
-      const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
-      await pins.setJSON(k, { activationSalt, activationHash: sha(activationSalt + ':' + activationCode), activationExp: expiresAt, activationAttempts: 0 });
+      const { record, expiresAt } = makeActivationRecord({ code: activationCode, salt: activationSalt, hash: sha });
+      await pins.setJSON(k, record);
       await subs.delete(k);
       return json({ ok: true, activationCode, expiresAt, status: await statusOf([k]) });
     }
