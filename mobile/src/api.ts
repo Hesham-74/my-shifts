@@ -69,7 +69,7 @@ export class MyShiftsApi {
 
   private async request<T>(
     path: string,
-    options: { method?: string; body?: unknown; auth?: boolean } = {},
+    options: { method?: string; body?: unknown; auth?: boolean; bearerToken?: string } = {},
   ): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -77,6 +77,7 @@ export class MyShiftsApi {
       const token = await sessionStore.read();
       if (token) headers.Authorization = `Bearer ${token}`;
     }
+    if (options.bearerToken) headers.Authorization = `Bearer ${options.bearerToken}`;
 
     let response: Response;
     try {
@@ -170,12 +171,12 @@ export class MyShiftsApi {
   getEmployeeSchedule(phone: string, companyId: string, employeeToken: string): Promise<Record<string, unknown>> {
     return this.request(
       `schedule?phone=${encodeURIComponent(phone)}&c=${encodeURIComponent(companyId)}`,
-      { auth: false, method: "GET" , },
+      { auth: false, bearerToken: employeeToken },
     ).then((data) => data);
   }
 
-  getEmployeePayslips(phone: string, companyId: string): Promise<{ ok: true; list: unknown[] }> {
-    return this.request(`payslips?phone=${encodeURIComponent(phone)}&c=${encodeURIComponent(companyId)}`, { auth: false });
+  getEmployeePayslips(phone: string, companyId: string, employeeToken: string): Promise<{ ok: true; list: unknown[] }> {
+    return this.request(`payslips?phone=${encodeURIComponent(phone)}&c=${encodeURIComponent(companyId)}`, { auth: false, bearerToken: employeeToken });
   }
 }
 
