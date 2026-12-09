@@ -5,7 +5,9 @@
 //               GET /api/schedule, /api/payslips              (phone + their own code, plus the business id "c")
 //   Managers:   PUT /api/sync, GET /api/data | backup | status, POST /api/nudge | admin-remind | resetpin
 import { createHash, randomBytes, randomInt, timingSafeEqual, scrypt as scryptCb } from 'node:crypto';
-import { makeActivationRecord, verifyActivation } from '../lib/staff-activation.mjs';
+import { makeActivationRecord } from '../lib/staff-activation.mjs';
+import { neon } from '@neondatabase/serverless';
+import { createActivationStore } from '../lib/staff-activation-store.mjs';
 import webpush from 'web-push';
 import { storesFor, globalStore, phoneKey } from '../lib/tenant.mjs';
 import { payslipPdf, payslipFileName } from '../lib/payslip-pdf.mjs';
@@ -19,6 +21,9 @@ const scrypt = (pw, salt) => new Promise((res, rej) => scryptCb(String(pw), salt
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CID = /^(legacy|c[a-f0-9]{12})$/;
 const DAY = 86400000;
+const activationStore = process.env.DATABASE_URL
+  ? createActivationStore(neon(process.env.DATABASE_URL))
+  : null;
 // Roles, highest first. "admin" is the name accounts had before managers existed: it means owner.
 const ROLES = ['owner', 'manager', 'supervisor'];
 const roleName = (r) => (r === 'admin' ? 'owner' : ROLES.indexOf(r) > -1 ? r : 'supervisor');
@@ -242,20 +247,19 @@ export default async (req) => {
       const b = await body_(300), t = tokenOf();
       if (!t) return json({ error: 'bad' }, 400);
       const sc = await staffCtx(b.phone, b.c); if (sc.err) return sc.err; const k = sc.k;
+      if (!activationStore) return json({ error: 'activation_unavailable' }, 503);
       const current = await pins.get(k, { type: 'json' });
       if (current && current.hash && !current.activationHash) return json({ error: 'haspin' }, 409);
       const code = String(b.activationCode || '').trim().toLowerCase();
-      const check = verifyActivation(current, code, { hash: sha });
+      const check = await activationStore.consume(cid, k, code, sha);
       if (!check.ok) {
-        if (check.reason === 'expired') { await pins.delete(k); return json({ error: 'activation_expired' }, 403); }
+        if (check.reason === 'expired') return json({ error: 'activation_expired' }, 403);
         if (check.reason === 'missing') return json({ error: 'activation_required' }, 403);
-        if (check.reason === 'locked') { await pins.delete(k); return json({ error: 'activation_locked' }, 403); }
-        await pins.setJSON(k, { ...current, activationAttempts: check.attempts });
+        if (check.reason === 'locked') return json({ error: 'activation_locked' }, 403);
         await sleep(500);
         return json({ error: 'activation_invalid' }, 403);
       }
-      // Consume the activation record before installing the employee's PIN.
-      await pins.delete(k);
+      // Neon atomically consumes the credential; only the winning request reaches this PIN write.
       const salt = randomBytes(16).toString('hex');
       await pins.setJSON(k, { salt, hash: hashOf(t, salt), fails: 0 });
       return json({ ok: true });
@@ -304,7 +308,9 @@ export default async (req) => {
       const activationCode = randomBytes(9).toString('hex');
       const activationSalt = randomBytes(16).toString('hex');
       const { record, expiresAt } = makeActivationRecord({ code: activationCode, salt: activationSalt, hash: sha });
-      await pins.setJSON(k, record);
+      if (!activationStore) return json({ error: 'activation_unavailable' }, 503);
+      await activationStore.issue(cid, k, record);
+      await pins.delete(k);
       await subs.delete(k);
       return json({ ok: true, activationCode, expiresAt, status: await statusOf([k]) });
     }
