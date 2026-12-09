@@ -350,10 +350,11 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
       }).join('') + '</div><button class="btn" type="button" data-act="back" style="margin-top:12px">Use a different number</button></section>';
     }
     if (ui.step === 'new') {
-      return '<form class="card" id="f" autocomplete="off"><h2 class="title">Make your code</h2>' +
-        '<p class="hint">Choose a code only you know, 4 or more numbers or letters. You will need it if you change phone.</p>' +
-        '<label>Your new code<input id="pin" type="password" inputmode="text" autocomplete="new-password" minlength="4" maxlength="40"></label>' +
-        '<label>The same code again<input id="pin2" type="password" inputmode="text" autocomplete="new-password" minlength="4" maxlength="40"></label>' +
+      return '<form class="card" id="f" autocomplete="off"><h2 class="title">Activate your account</h2>' +
+        '<p class="hint">Ask your manager for the one-time activation code. It expires after 24 hours. Then choose your private PIN.</p>' +
+        '<label>Activation code<input id="activation" type="text" inputmode="text" autocomplete="one-time-code" minlength="18" maxlength="18" autocapitalize="none" spellcheck="false"></label>' +
+        '<label>Your new PIN<input id="pin" type="password" inputmode="text" autocomplete="new-password" minlength="4" maxlength="40"></label>' +
+        '<label>Confirm your new PIN<input id="pin2" type="password" inputmode="text" autocomplete="new-password" minlength="4" maxlength="40"></label>' +
         '<button class="btn primary" type="submit">Save and show my times</button>' + msg +
         '<button class="btn" type="button" data-act="back">Use a different number</button></form>';
     }
@@ -472,15 +473,18 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
       return;
     }
     var pin = document.getElementById('pin').value, isNew = ui.step === 'new';
+    var activationCode = isNew ? (document.getElementById('activation').value || '').trim().toLowerCase() : '';
     if (pin.length < 4) return fail('Use 4 or more numbers or letters.');
-    if (isNew && pin !== document.getElementById('pin2').value) return fail('The two codes are not the same.');
+    if (isNew && !/^[a-f0-9]{18}$/.test(activationCode)) return fail('Enter the 18-character activation code from your manager.');
+    if (isNew && pin !== document.getElementById('pin2').value) return fail('The two PINs do not match.');
     ui.busy = true; ui.err = false; ui.msg = ''; render();
     sha256hex('shifts:' + ui.phone + ':' + pin).then(function (tok) {
       var go = function () { saved = { phone: ui.phone, c: ui.c || '', company: ui.company || '', token: tok, data: null, fetched: 0 }; store(); ui.busy = false; refresh(true); render(); };
       if (!isNew) return go();
-      return post('setpin', { phone: ui.phone }, { 'Authorization': 'Bearer ' + tok }).then(function (r) {
-        if (r.status === 409) { ui.step = 'pin'; return fail('This number already has a code. Enter it, or ask your manager to reset it.'); }
-        if (!r.ok) return fail('Could not save your code. Try again in a moment.');
+      return post('setpin', { phone: ui.phone, activationCode: activationCode }, { 'Authorization': 'Bearer ' + tok }).then(function (r) {
+        if (r.status === 409) { ui.step = 'pin'; return fail('This number already has a PIN. Enter it, or ask your manager for a new activation code.'); }
+        if (r.status === 403) return r.json().then(function (j) { return fail(j.error === 'activation_locked' ? 'Too many incorrect attempts. Ask your manager for a new activation code.' : j.error === 'activation_required' ? 'The activation code is missing or expired. Ask your manager for a new one.' : 'That activation code is incorrect. Check it with your manager.'); });
+        if (!r.ok) return fail('Could not save your PIN. Try again in a moment.');
         go();
       });
     }).catch(function () { fail('No internet connection. Connect and try again.'); });
