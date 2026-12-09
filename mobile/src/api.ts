@@ -1,4 +1,4 @@
-import { sessionStore } from "./session";
+import * as Crypto from "expo-crypto";\nimport { sessionStore, type EmployeeCredentials } from "./session";
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL?.replace(/\/+$/, "");
 
@@ -13,7 +13,7 @@ export interface AuthSession {
   email: string;
   hasBackup: boolean;
 }
-export interface StaffCompanyChoice { c: string; name: string }
+export interface StaffCompanyChoice { c: string; name: string }\nexport interface EmployeeSchedule { ok: true; name: string; shifts: Array<{ d: string; i: string; o: string; m?: number; w?: string[] }>; off: string[]; leave: boolean; upd?: string; fixes?: Array<{ d: string; i: string; o: string }> }\nexport interface EmployeePayslipList { ok: true; list: unknown[] }
 export interface StaffEntry {
   ok: true;
   c: string;
