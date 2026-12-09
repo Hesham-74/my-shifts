@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "MyShifts",
+    "slug": "myshifts",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "scheme": "myshifts",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ie.myshifts.app"
+    },
+    "android": {
+      "package": "ie.myshifts.app"
+    }
+  }
+}
