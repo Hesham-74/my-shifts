@@ -274,7 +274,7 @@ export default async (req) => {
       cur.hour = hour; cur.tz = tz;
       await cfg.setJSON('remind', cur);
       const v = await vapid();
-      try { await webpush.sendNotification(clean, JSON.stringify({ title: 'Weekly Staff Pay', body: 'Daily reminder is on. You will be reminded at ' + String(hour).padStart(2, '0') + ':00.', tag: 'hours' }), { TTL: 3600, vapidDetails: { subject: url.origin, publicKey: v.publicKey, privateKey: v.privateKey } }); } catch (e) { /* the saved reminder still stands */ }
+      try { await webpush.sendNotification(clean, JSON.stringify({ title: 'My Shifts', body: 'Daily reminder is on. You will be reminded at ' + String(hour).padStart(2, '0') + ':00.', tag: 'hours' }), { TTL: 3600, vapidDetails: { subject: url.origin, publicKey: v.publicKey, privateKey: v.privateKey } }); } catch (e) { /* the saved reminder still stands */ }
       return json({ ok: true, on: true, hour, tz });
     }
 
@@ -471,7 +471,12 @@ export default async (req) => {
       const want = {};
       Object.keys(body.schedules || {}).slice(0, 300).forEach((p) => { const k = phoneKey(p); if (k.length >= 7 && !want[k]) want[k] = cleanSchedule(body.schedules[p]); });
       const { blobs } = await sch.list();
-      for (const b of blobs) if (!want[b.key]) {
+      // Only someone who is really gone from the staff list loses their login. A save that simply left a
+      // person out (an old phone, a supervisor's copy, a glitch) must never wipe their code or notifications.
+      const listed = {};
+      const staffNow = role === 'supervisor' ? (cur.staff || {}) : ((body.backup && body.backup.staff) || cur.staff || {});
+      Object.keys(staffNow).forEach((sid) => { const k = phoneKey(staffNow[sid] && staffNow[sid].phone); if (k.length >= 7) listed[k] = 1; });
+      for (const b of blobs) if (!want[b.key] && !listed[b.key]) {
         await sch.delete(b.key); await subs.delete(b.key); await seen.delete(b.key); await pins.delete(b.key); await asks.delete(b.key);
         const ix = ((await G.phones.get(b.key, { type: 'json' })) || []).filter((x) => x !== cid);
         if (ix.length) await G.phones.setJSON(b.key, ix); else await G.phones.delete(b.key);
@@ -666,7 +671,7 @@ export default async (req) => {
       if (r && r.subs && r.subs.length) {
         const v = await vapid();
         for (const sub of r.subs) {
-          try { await webpush.sendNotification(sub, JSON.stringify({ title: 'Weekly Staff Pay', body: (d.name || 'An employee') + ' says their hours are missing.', tag: 'ask-' + k }), { TTL: 86400, urgency: 'high', vapidDetails: { subject: url.origin, publicKey: v.publicKey, privateKey: v.privateKey } }); sent++; } catch (e) { /* shown in the manager app either way */ }
+          try { await webpush.sendNotification(sub, JSON.stringify({ title: 'My Shifts', body: (d.name || 'An employee') + ' says their hours are missing.', tag: 'ask-' + k }), { TTL: 86400, urgency: 'high', vapidDetails: { subject: url.origin, publicKey: v.publicKey, privateKey: v.privateKey } }); sent++; } catch (e) { /* shown in the manager app either way */ }
         }
       }
       return json({ ok: true, sent });

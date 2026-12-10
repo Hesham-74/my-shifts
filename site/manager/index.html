@@ -360,7 +360,7 @@ main { padding-block: 18px calc(110px + env(safe-area-inset-bottom, 0px)); gap: 
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 6px 16px -8px rgba(16, 24, 40, .55); }
 .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 28%, var(--line)); }
 .icon { border-radius: 12px; width: 44px; height: 44px; background: var(--surface); }
-input[type="text"], input[type="number"], input[type="date"], input[type="time"], input[type="email"], input[type="password"], input[type="tel"], select {
+input[type="text"], input[type="number"], input[type="date"], input[type="time"], input[type="email"], input[type="password"], input[type="tel"], input[type="search"], select {
   background: var(--surface-2); border: 1px solid transparent; border-radius: 12px; min-height: 46px; padding: 10px 12px; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
 input:focus, select:focus { outline: none; background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
 button:focus-visible, summary:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
@@ -475,6 +475,9 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .field.rate.salary b { font-size: 17px; padding: 6px 0; display: block; }
 
 .staffrow .hint.full { grid-column: 1 / -1; }
+
+/* Fields inside the tinted team panel need a white box to be seen */
+.teambox input, .teambox select { background: var(--surface) !important; border: 1px solid var(--line) !important; }
 </style>
 </head>
 <body>
@@ -996,9 +999,10 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   function ensureBranches() {
     if (!state.branches) state.branches = {};
     if (Object.keys(state.branches).length) return;
-    state.branches = { b_tralee: { name: 'Pizza King Tralee', order: 1 }, b_drogheda: { name: 'Pizza King Drogheda', order: 2 } };
+    /* The first business keeps its two original branches; every new business starts with one. */
+    state.branches = netCfg().cid === 'legacy' ? { b_tralee: { name: 'Pizza King Tralee', order: 1 }, b_drogheda: { name: 'Pizza King Drogheda', order: 2 } } : { b_main: { name: 'Main branch', order: 1 } };
     localSave();
-    if (!isSup()) { markDirty('branches', 'b_tralee'); markDirty('branches', 'b_drogheda'); }
+    if (!isSup()) Object.keys(state.branches).forEach(function (k) { markDirty('branches', k); });
   }
   function branchOfStaff(st) { return st && st.branch && state.branches[st.branch] ? st.branch : firstBranch(); }
   function curBranch() { var b = getSettings().branch || ''; return b && state.branches && state.branches[b] ? b : ''; }
@@ -1019,7 +1023,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       return '<div class="brrow" data-bid="' + esc(e[0]) + '"><label class="field"><span>' + n + (n === 1 ? ' employee' : ' employees') + '</span><input type="text" data-f="br-name" value="' + esc(e[1].name) + '" autocomplete="off"></label>' +
         (l.length > 1 && !n ? '<button class="btn danger" data-act="br-rm">Remove</button>' : '') + '</div>';
     }).join('') +
-      '<label class="field"><span>New branch name</span><input type="text" id="br-new" data-f="br-new" placeholder="Pizza King …" autocomplete="off"></label>' +
+      '<label class="field"><span>New branch name</span><input type="text" id="br-new" data-f="br-new" placeholder="e.g. City Centre" autocomplete="off"></label>' +
       '<button class="btn" data-act="br-add">Add branch</button>' +
       '<p class="hint">Pick a branch at the top to see only its people, hours and pay. Move an employee with the Branch box on their card. A branch can be removed once nobody is in it.</p></div></section>';
   }
@@ -1070,7 +1074,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
     var h = hero + '<section class="card authcard"><h2 class="authh">' + (m === 'signup' ? (legacy ? 'Move to your own account' : 'Create your business account') : m === 'forgot' ? 'Forgot your password' : m === 'reset' ? 'Set a new password' : 'Sign in') + '</h2>';
     if (m === 'signup') {
       h += (legacy ? '<p class="hint">Your records, staff and payslips move to this account. From now on you sign in with your email and password.</p>' : '<p class="hint">One account for your business. You add your branches, staff and supervisors after this.</p>') +
-        '<form id="auth-f" class="addform" autocomplete="on">' + aIn('a-company', 'Business name', 'text', 'autocomplete="organization" placeholder="Pizza King"') + aIn('a-name', 'Your name', 'text', 'autocomplete="name"') +
+        '<form id="auth-f" class="addform" autocomplete="on">' + aIn('a-company', 'Business name', 'text', 'autocomplete="organization" placeholder="e.g. Harbour Pizza"') + aIn('a-name', 'Your name', 'text', 'autocomplete="name"') +
         aIn('a-email', 'Email', 'email', 'autocomplete="email" inputmode="email" autocapitalize="off"') + aIn('a-phone', 'Phone number (optional, you can sign in with it too)', 'tel', 'autocomplete="tel" inputmode="tel"') +
         aIn('a-pw', 'Password (8 characters or more)', 'password', 'autocomplete="new-password"') + aIn('a-pw2', 'The same password again', 'password', 'autocomplete="new-password"') +
         '<button class="btn primary" type="submit"' + (ui.authBusy ? ' disabled' : '') + '>' + (legacy ? 'Create account and move my records' : 'Create account') + '</button></form>' + msg +
@@ -1152,7 +1156,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
         (canEdit ? '<button class="btn danger" data-act="team-rm">' + (ui.teamAsk === m.uid ? 'Tap again to remove ' + esc(m.name || 'them') : 'Remove') + '</button>' : '') + '</div>';
     }).join('');
     var addRoles = owner ? ['supervisor', 'manager', 'owner'] : ['supervisor'];
-    return '<div class="card" style="background:var(--surface-2);display:grid;gap:10px"><strong>People who can sign in</strong>' +
+    return '<div class="card teambox" style="background:var(--surface-2);display:grid;gap:10px"><strong>People who can sign in</strong>' +
       '<div class="members">' + (list || '<p class="hint">Loading…</p>') + '</div>' +
       (owner ? '<p class="hint">Change someone’s role with the box next to their name. It applies the next time their app checks in, within a minute.</p>' : '') +
       '<details class="roles"><summary class="hint">What each role can do</summary><ul>' + ['owner', 'manager', 'supervisor'].map(function (r) { return '<li><strong>' + ROLE_LABEL[r] + ':</strong> ' + esc(ROLE_WHAT[r]) + '</li>'; }).join('') + '</ul></details>' +
@@ -1955,7 +1959,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
       var d = parse(addDays(wid, i));
       chips += '<button type="button" class="chip" data-act="chip" data-i="' + i + '" aria-pressed="' + (ui.form.days.indexOf(i) > -1) + '" aria-label="' + esc(fLong.format(d)) + '"><span>' + fDay.format(d) + '</span><b>' + d.getDate() + '</b></button>';
     }
-    h += '<section class="card"><h2 class="sec-title">Sign in</h2>' + (staff.length ? '<div class="addform">' +
+    h += '<section class="card"><h2 class="sec-title">Add shifts</h2>' + (staff.length ? '<div class="addform">' +
       '<label class="field"><span>Employee</span><select id="f-sid" data-f="f-sid">' + staff.map(function (e) { return '<option value="' + esc(e[0]) + '"' + (e[0] === ui.form.sid ? ' selected' : '') + '>' + esc(e[1].name) + '</option>'; }).join('') + '</select></label>' +
       '<div class="field"><span>Days worked (pick one or more)</span><div class="chips">' + chips + '</div></div>' +
       '<div class="row2"><label class="field"><span>In</span><input type="time" id="f-in" data-f="f-in" value="' + esc(ui.form.inT) + '"></label>' +
@@ -2419,7 +2423,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   function backupName() { return 'staff-pay-backup-' + todayISO() + '.json'; }
   function summaryText() {
     var ids = Object.keys(state.weeks).filter(function (id) { return (state.weeks[id].shifts || []).length; }).sort().reverse();
-    var lines = ['Weekly Staff Pay backup, ' + todayISO(), ''];
+    var lines = ['My Shifts backup, ' + todayISO(), ''];
     ids.slice(0, 4).forEach(function (id) {
       var T = totalsOf(rowsFor(id));
       lines.push(fShort.format(parse(id)) + ' – ' + fShort.format(parse(addDays(id, 6))) + ': ' + fmtHM(T.mins) + ' h, ' + eur(T.total) + ' (bank ' + eur(T.bank) + ', cash ' + eur(T.cash) + ')');
@@ -2479,7 +2483,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
         if (!o || o.app !== 'weekly-staff-pay' || typeof o.staff !== 'object' || typeof o.weeks !== 'object') throw new Error('bad file');
         ui.restore = { data: o, name: f.name, staffN: Object.keys(o.staff).length, weekN: Object.keys(o.weeks).length };
         ui.bkMsg = ''; ui.bkErr = false;
-      } catch (e) { ui.restore = null; ui.bkMsg = 'That file is not a Weekly Staff Pay backup.'; ui.bkErr = true; }
+      } catch (e) { ui.restore = null; ui.bkMsg = 'That file is not a My Shifts backup.'; ui.bkErr = true; }
       render();
     };
     rd.onerror = function () { ui.bkMsg = 'Could not read that file.'; ui.bkErr = true; render(); };

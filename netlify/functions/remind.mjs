@@ -7,6 +7,7 @@ import { rollAll } from '../lib/payslip-roll.mjs';
 
 async function send(subs, payload, v, subject) {
   let n = 0;
+  if (!v) return 0;
   for (const sub of subs || []) {
     try { await webpush.sendNotification(sub, JSON.stringify(payload), { TTL: 86400, urgency: 'high', vapidDetails: { subject, publicKey: v.publicKey, privateKey: v.privateKey } }); n++; } catch (e) { /* skip a dead phone */ }
   }
@@ -126,7 +127,8 @@ export default async () => {
   for (const cid of await allCompanies()) {
     const S = storesFor(cid);
     let slipsResult = '', hoursResult = '';
-    try { if (v) slipsResult = await payslips(S, await S.backup.get('latest', { type: 'json' }), v, subject); } catch (e) { slipsResult = 'slips error'; }
+    // Payslips are released and emailed even before any phone has turned on notifications; only the pushes need the key.
+    try { slipsResult = await payslips(S, await S.backup.get('latest', { type: 'json' }), v, subject); } catch (e) { slipsResult = 'slips error'; }
     try { hoursResult = await (await hours(S, v, subject)).text(); } catch (e) { hoursResult = 'hours error'; }
     out.push(cid + ': ' + hoursResult + ' | ' + slipsResult);
   }
@@ -164,7 +166,7 @@ async function hours(S, v, subject) {
       extra = missing.length ? ' Nothing recorded for ' + label + ': ' + missing.slice(0, 12).join(', ') + (missing.length > 12 ? ' and more' : '') + '.' : ' Everyone has hours or a day off for ' + label + '.';
     }
   } catch (e) { extra = ''; }
-  const payload = JSON.stringify({ title: 'Weekly Staff Pay', body: 'Time to record the hours.' + extra, tag: 'hours' });
+  const payload = JSON.stringify({ title: 'My Shifts', body: 'Time to record the hours.' + extra, tag: 'hours' });
   const keep = [];
   for (const sub of r.subs) {
     try { await webpush.sendNotification(sub, payload, { TTL: 6 * 3600, urgency: 'high', vapidDetails: { subject, publicKey: v.publicKey, privateKey: v.privateKey } }); keep.push(sub); }
