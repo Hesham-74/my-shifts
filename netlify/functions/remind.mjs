@@ -119,6 +119,16 @@ async function payslips(S, doc, v, subject) {
   return 'slips out ' + out + ' mailed ' + mailed;
 }
 
+// Daily backup copies older than 90 days are removed once a day. "latest" and "meta" always stay.
+const KEEP_DAYS = 90;
+async function prune(S) {
+  const cut = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
+  const { blobs } = await S.backup.list();
+  let n = 0;
+  for (const b of blobs) { const m = /^day-(\d{4}-\d{2}-\d{2})$/.exec(b.key); if (m && m[1] < cut) { await S.backup.delete(b.key); n++; } }
+  return 'pruned ' + n;
+}
+
 // Every business, one after another. One business failing never stops the others.
 export default async () => {
   const v = await globalStore('config').get('vapid', { type: 'json' });
@@ -130,7 +140,9 @@ export default async () => {
     // Payslips are released and emailed even before any phone has turned on notifications; only the pushes need the key.
     try { slipsResult = await payslips(S, await S.backup.get('latest', { type: 'json' }), v, subject); } catch (e) { slipsResult = 'slips error'; }
     try { hoursResult = await (await hours(S, v, subject)).text(); } catch (e) { hoursResult = 'hours error'; }
-    out.push(cid + ': ' + hoursResult + ' | ' + slipsResult);
+    let pruneResult = '';
+    if (new Date().getUTCHours() === 3) { try { pruneResult = await prune(S); } catch (e) { pruneResult = 'prune error'; } }
+    out.push(cid + ': ' + hoursResult + ' | ' + slipsResult + (pruneResult ? ' | ' + pruneResult : ''));
   }
   return new Response(out.join('\n'));
 };
@@ -146,7 +158,8 @@ async function hours(S, v, subject) {
   if (hour !== (r.hour || 0) || r.last === stamp) return new Response('not now');
   if (!v) return new Response('no key');
   // Who still has nothing recorded for the working day (before noon the reminder is about yesterday).
-  let extra = '';
+  // Each phone hears only about the branch it looks after; a phone set to all branches gets them grouped by branch.
+  let textFor = () => 'Time to record the hours.';
   try {
     const doc = await S.backup.get('latest', { type: 'json' });
     if (doc) {
@@ -157,19 +170,32 @@ async function hours(S, v, subject) {
       const w = (doc.weeks || {})[mon.toISOString().slice(0, 10)] || {};
       const worked = {}; (w.shifts || []).forEach((x) => { if (x.date === day && x.in) worked[x.sid] = 1; });
       const off = (w.off || {})[day] || [];
+      const branches = doc.branches || {};
+      const order = Object.keys(branches).sort((a, b) => ((Number(branches[a].order) || 0) - (Number(branches[b].order) || 0)) || String(branches[a].name).localeCompare(String(branches[b].name)));
+      const branchOf = (st) => (st.branch && branches[st.branch] ? st.branch : order[0] || '');
       const missing = Object.keys(doc.staff || {}).filter((sid) => {
         const st = doc.staff[sid];
         const away = (st.leaves || []).some((l) => l.from <= day && (!l.to || l.to >= day));
         return !away && st.payType !== 'salary' && !worked[sid] && off.indexOf(sid) < 0;   // salaried staff need no hours
-      }).map((sid) => doc.staff[sid].name);
+      }).map((sid) => ({ name: doc.staff[sid].name, b: branchOf(doc.staff[sid]) }));
       const label = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(base);
-      extra = missing.length ? ' Nothing recorded for ' + label + ': ' + missing.slice(0, 12).join(', ') + (missing.length > 12 ? ' and more' : '') + '.' : ' Everyone has hours or a day off for ' + label + '.';
+      const names = (list) => list.slice(0, 12).map((x) => x.name).join(', ') + (list.length > 12 ? ' and more' : '');
+      textFor = (sub) => {
+        const only = sub && sub.branch && branches[sub.branch] ? sub.branch : '';
+        const list = only ? missing.filter((x) => x.b === only) : missing;
+        const where = only ? ' at ' + branches[only].name : '';
+        if (!list.length) return 'Time to record the hours. Everyone' + where + ' has hours or a day off for ' + label + '.';
+        if (only || order.length < 2) return 'Time to record the hours. Nothing recorded' + where + ' for ' + label + ': ' + names(list) + '.';
+        const parts = order.map((b) => [b, list.filter((x) => x.b === b)]).filter((e) => e[1].length).map((e) => branches[e[0]].name + ': ' + names(e[1]));
+        return 'Time to record the hours. Nothing recorded for ' + label + '. ' + parts.join('. ') + '.';
+      };
     }
-  } catch (e) { extra = ''; }
-  const payload = JSON.stringify({ title: 'My Shifts', body: 'Time to record the hours.' + extra, tag: 'hours' });
+  } catch (e) { textFor = () => 'Time to record the hours.'; }
   const keep = [];
   for (const sub of r.subs) {
-    try { await webpush.sendNotification(sub, payload, { TTL: 6 * 3600, urgency: 'high', vapidDetails: { subject, publicKey: v.publicKey, privateKey: v.privateKey } }); keep.push(sub); }
+    const payload = JSON.stringify({ title: 'My Shifts', body: textFor(sub), tag: 'hours' });
+    const push = { endpoint: sub.endpoint, keys: sub.keys };
+    try { await webpush.sendNotification(push, payload, { TTL: 6 * 3600, urgency: 'high', vapidDetails: { subject, publicKey: v.publicKey, privateKey: v.privateKey } }); keep.push(sub); }
     catch (e) { if (!(e && (e.statusCode === 404 || e.statusCode === 410))) keep.push(sub); }
   }
   await cfg.setJSON('remind', { ...r, subs: keep, last: stamp });

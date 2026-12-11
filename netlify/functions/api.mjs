@@ -219,20 +219,30 @@ export default async (req) => {
       const sc = await staffCtx(url.searchParams.get('phone'), url.searchParams.get('c')); if (sc.err) return sc.err; const k = sc.k;
       const d = await sch.get(k, { type: 'json' });
       const a = await staffAuth(k); if (a !== 'ok') return denied(a);
-      return json({ ...d, fixes: (await fixList()).filter((f) => f.k === k).map((f) => ({ d: f.d, i: f.i, o: f.o, at: f.at })) });
+      const co = (await G.companies.get(cid, { type: 'json' })) || {};
+      return json({ ...d, company: co.name || '', fixes: (await fixList()).filter((f) => f.k === k).map((f) => ({ d: f.d, i: f.i, o: f.o, at: f.at })) });
     }
 
     if (path === 'enter' && req.method === 'POST') {
+      // Phone lookups are limited per connection, so nobody can run through numbers to learn who works where.
+      const ip = req.headers.get('x-nf-client-connection-ip') || req.headers.get('x-forwarded-for') || '';
+      if (ip) {
+        const rk = 'rl-enter/' + sha('enter:' + ip).slice(0, 32), hr = Math.floor(Date.now() / 3600000);
+        const rl = await G.cfg.get(rk, { type: 'json' });
+        const n = rl && rl.h === hr ? rl.n + 1 : 1;
+        await G.cfg.setJSON(rk, { h: hr, n });
+        if (n > 30) return json({ error: 'busy' }, 429);
+      }
       const b = await body_(300), k = phoneKey(b.phone), co = await companyFor(k, b.c);
-      if (!co) return json({ error: 'notfound' }, 404);
+      if (!co) { await sleep(400); return json({ error: 'notfound' }, 404); }
       if (Array.isArray(co)) {
         const list = [];
         for (const x of co) { const r = await G.companies.get(x, { type: 'json' }); list.push({ c: x, name: (r && r.name) || 'Your employer' }); }
         return json({ ok: true, choose: list });
       }
       use(co);
-      const r = await G.companies.get(co, { type: 'json' });
-      return json({ ok: true, c: co, company: (r && r.name) || '', hasPin: !!(await pins.get(k, { type: 'json' })) });
+      // The employer's name is only given once the employee's own code is right (with their schedule).
+      return json({ ok: true, c: co, hasPin: !!(await pins.get(k, { type: 'json' })) });
     }
 
     if (path === 'setpin' && req.method === 'POST') {
@@ -270,6 +280,8 @@ export default async (req) => {
       const hour = Math.min(23, Math.max(0, parseInt(body.hour, 10) || 0));
       let tz = 'UTC'; try { new Intl.DateTimeFormat('en-GB', { timeZone: String(body.tz) }); tz = String(body.tz); } catch (e) { tz = 'UTC'; }
       const clean = { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } };
+      // The branch this phone looks after: its daily reminder only lists that branch's people. Empty means all branches.
+      if (typeof body.branch === 'string' && /^[\w-]{1,40}$/.test(body.branch)) clean.branch = body.branch;
       cur.subs = (cur.subs || []).filter((x) => x.endpoint !== clean.endpoint).concat([clean]).slice(-5);
       cur.hour = hour; cur.tz = tz;
       await cfg.setJSON('remind', cur);

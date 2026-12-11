@@ -63,8 +63,7 @@ When you change a front end, bump the service worker cache name so phones pick u
   - Stripe subscriptions: not built; `companies.plan` is unused.
   - Legal pages need the business's legal name and address.
 - **Known issues still open** (from the audit):
-  - All records in one growing document; daily backup copies never pruned.
-  - `POST /api/enter` reveals the employer for any phone number.
-  - Cash can go negative when bank > pay.
-  - The daily reminder ignores branches.
+  - All records in one growing document (daily backup copies are now pruned after 90 days by `remind.mjs`, 03:00 UTC).
+  - `POST /api/enter` still names the employers when one phone is with several businesses (needed for the choice); it is limited to 30 lookups an hour per connection.
   - PDFs can't print Arabic names.
+- **Fixed 11 Dec 2026:** `enter` no longer gives the employer's name before the code (it comes with `/api/schedule`); bank is capped at the week's pay so cash never goes below zero (`bankSet` keeps what was typed); the daily reminder lists only the branch the phone had selected when it was turned on (all branches: grouped by branch).

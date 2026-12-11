@@ -539,11 +539,13 @@ input:disabled { opacity: .5; }
       var total = round2(regPay + otPay);
       /* Bank is the fixed amount; cash is what is left. Weeks saved earlier with a cash amount keep that cash. */
       var bank = sn && typeof sn.bank === 'number' ? sn.bank : (cash[sid] !== undefined ? round2(total - num(cash[sid])) : (live ? num(live.bank) : 0));
+      /* Never more to the bank than the week's pay, so cash never goes below zero. */
+      var paidBank = round2(Math.max(0, Math.min(num(bank), total)));
       return {
         sid: sid, name: live ? live.name : (sn && sn.name) || 'Former employee',
         position: live ? (live.position || '') : (sn && sn.position) || '',
         offDays: Object.keys(off).filter(function (d) { return off[d].indexOf(sid) > -1; }).sort(),
-        rate: rate, mins: mins, otMin: otMin, regPay: regPay, otPay: otPay, total: total, bank: round2(bank), cash: round2(total - bank)
+        rate: rate, mins: mins, otMin: otMin, regPay: regPay, otPay: otPay, total: total, bankSet: round2(bank), bank: paidBank, cash: round2(total - paidBank)
       };
     });
   }
@@ -635,8 +637,9 @@ input:disabled { opacity: .5; }
     return h;
   }
 
+  function overText(r) { return 'Bank is set to ' + eur(r.bankSet) + ' but this week’s pay is ' + eur(r.total) + ', so only ' + eur(r.bank) + ' goes to the bank and cash is ' + eur(0) + '.'; }
   function payCard(r) {
-    return '<article class="card pay' + (r.cash < 0 ? ' over' : '') + '" data-sid="' + esc(r.sid) + '">' +
+    return '<article class="card pay' + (r.bankSet > r.bank ? ' over' : '') + '" data-sid="' + esc(r.sid) + '">' +
       '<div class="pay-head"><div><h3>' + esc(r.name) + '</h3><p>' + esc(r.position || ' ') + '</p><p class="warn" data-o="norate"' + (r.rate === 0 && r.mins > 0 ? '' : ' hidden') + '>No hourly rate set</p></div>' +
       '<label class="field rate"><span>€ per hour</span><input class="num" type="number" inputmode="decimal" step="0.01" min="0" data-f="rate" value="' + r.rate.toFixed(2) + '"></label></div>' +
       '<dl class="stats">' +
@@ -645,9 +648,9 @@ input:disabled { opacity: .5; }
       '<div><dt>Overtime pay</dt><dd data-o="otpay">' + eur(r.otPay) + '</dd></div>' +
       '<div class="total"><dt>Total</dt><dd data-o="total">' + eur(r.total) + '</dd></div></dl>' +
       (r.offDays.length ? '<p class="hint">Days off: ' + r.offDays.map(function (d) { return esc(fDay.format(parse(d)) + ' ' + parse(d).getDate()); }).join(', ') + '</p>' : '') +
-      '<div class="split"><label class="field"><span>Bank (€)</span><input class="num" type="number" inputmode="decimal" step="0.01" min="0" data-f="bank" placeholder="0.00" value="' + (r.bank ? r.bank : '') + '"></label>' +
+      '<div class="split"><label class="field"><span>Bank (€)</span><input class="num" type="number" inputmode="decimal" step="0.01" min="0" data-f="bank" placeholder="0.00" value="' + (r.bankSet ? r.bankSet : '') + '"></label>' +
       '<div class="bank"><span>Cash (the rest)</span><strong data-o="cash">' + eur(r.cash) + '</strong></div>' +
-      '<p class="overnote" data-o="over"' + (r.cash < 0 ? '' : ' hidden') + '>Bank is more than the total pay, so cash is below zero.</p></div></article>';
+      '<p class="overnote" data-o="over"' + (r.bankSet > r.bank ? '' : ' hidden') + '>' + overText(r) + '</p></div></article>';
   }
 
   function staffHTML() {
@@ -891,8 +894,8 @@ input:disabled { opacity: .5; }
       var c = app.querySelector('.pay[data-sid="' + CSS.escape(r.sid) + '"]'); if (!c) return;
       setO(c, 'hours', fmtHM(r.mins)); setO(c, 'ot', r.otMin ? fmtHM(r.otMin) + ' overtime' : '');
       setO(c, 'reg', eur(r.regPay)); setO(c, 'otpay', eur(r.otPay)); setO(c, 'total', eur(r.total)); setO(c, 'cash', eur(r.cash));
-      c.classList.toggle('over', r.cash < 0);
-      c.querySelector('[data-o="over"]').hidden = !(r.cash < 0);
+      c.classList.toggle('over', r.bankSet > r.bank);
+      var ov = c.querySelector('[data-o="over"]'); ov.hidden = !(r.bankSet > r.bank); ov.textContent = overText(r);
       c.querySelector('[data-o="norate"]').hidden = !(r.rate === 0 && r.mins > 0);
     });
     var T = totalsOf(rows);

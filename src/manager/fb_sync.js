@@ -676,7 +676,7 @@
     }).then(function (a) {
       return a[0].pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(a[1].key) });
     }).then(function (sub) {
-      return netApi('POST', 'admin-remind', { sub: sub.toJSON(), hour: hour, tz: tz });
+      return netApi('POST', 'admin-remind', { sub: sub.toJSON(), hour: hour, tz: tz, branch: curBranch() });
     }).then(function (res) {
       netSet({ remind: { on: true, hour: res.hour } }); ui.remMsg = 'A test notification was sent to this phone.'; ui.remErr = false; render();
     }).catch(function (e) {

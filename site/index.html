@@ -197,7 +197,7 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
       if (r.status === 401) return r.json().then(function (j) { return { kind: j.error === 'setpin' ? 'setpin' : 'wrongpin' }; }, function () { return { kind: 'wrongpin' }; });
       if (!r.ok) return { kind: 'error' };
       return r.json().then(function (d) {
-        return { kind: 'ok', data: { name: d.name || '', shifts: (d.shifts || []).filter(Boolean), off: (d.off || []).filter(Boolean), upd: d.upd || '', chg: d.chg || '', leave: !!d.leave, fixes: (d.fixes || []).filter(Boolean) } };
+        return { kind: 'ok', data: { name: d.name || '', shifts: (d.shifts || []).filter(Boolean), off: (d.off || []).filter(Boolean), upd: d.upd || '', chg: d.chg || '', leave: !!d.leave, fixes: (d.fixes || []).filter(Boolean) }, company: d.company || '' };
       });
     });
   }
@@ -291,7 +291,7 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
     ui.busy = true; setStatus(manual ? 'Updating…' : '');
     fetchDoc(saved.phone).then(function (res) {
       ui.busy = false; ui.online = true;
-      if (res.kind === 'ok') { saved.data = res.data; saved.fetched = Date.now(); store(); ui.phase = 'show'; ui.msg = ''; markSeen(); loadSlips(); }
+      if (res.kind === 'ok') { saved.data = res.data; if (res.company) saved.company = res.company; saved.fetched = Date.now(); store(); ui.phase = 'show'; ui.msg = ''; markSeen(); loadSlips(); }
       else if (res.kind === 'notfound') {
         forget(); ui.phase = 'enter'; ui.step = 'phone'; ui.err = true; ui.msg = 'That phone number is not on the staff list. Check with your manager that they saved your number.';
       } else if (res.kind === 'choose') {
@@ -462,6 +462,7 @@ input:focus { outline: none; background: var(--surface); border-color: var(--acc
       ui.busy = true; ui.err = false; ui.msg = ''; render();
       post('enter', { phone: phoneKey(v), c: '' }).then(function (r) {
         if (r.status === 404) return fail('That phone number is not on the staff list. Check with your manager that they saved your number.');
+        if (r.status === 429) return fail('Too many tries. Wait an hour and try again.');
         if (!r.ok) return fail('Could not check your number. Try again in a moment.');
         return r.json().then(function (j) {
           ui.busy = false; ui.phone = phoneKey(v); ui.msg = ''; ui.err = false;
